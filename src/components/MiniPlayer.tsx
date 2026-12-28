@@ -6,6 +6,7 @@ import {
   Pause,
   Play,
   SkipForward,
+  X,
 } from 'lucide-react';
 import { useMusic } from '../context/MusicContext';
 import { PLAY_MODE_LABELS } from '../services/playbackLogic';
@@ -25,6 +26,7 @@ export const MiniPlayer: React.FC = () => {
     nextTrack,
     toggleFavorite,
     cycleMode,
+    closePlayer,
     setFullPlayerOpen,
   } = useMusic();
 
@@ -66,7 +68,7 @@ export const MiniPlayer: React.FC = () => {
         <div className="mini-controls">
           <button
             type="button"
-            className={`icon-btn ${playMode === 'repeat-one' ? 'fav-active' : ''}`}
+            className={`icon-btn mini-mode-btn ${playMode === 'repeat-one' ? 'fav-active' : ''}`}
             title={`当前：${PLAY_MODE_LABELS[playMode].label}（点击切换）`}
             aria-label={`切换播放模式，当前${PLAY_MODE_LABELS[playMode].label}`}
             onClick={cycleMode}
@@ -110,6 +112,16 @@ export const MiniPlayer: React.FC = () => {
             onClick={() => void nextTrack()}
           >
             <SkipForward size={18} />
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn mini-close-btn"
+            aria-label="关闭播放条"
+            title="停止播放并关闭播放条"
+            onClick={closePlayer}
+          >
+            <X size={17} />
           </button>
         </div>
       </div>

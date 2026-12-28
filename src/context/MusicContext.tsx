@@ -30,6 +30,7 @@ import {
 } from '../services/downloadManager';
 import {
   createDirectUrlTrack,
+  fetchRepoPreloadedTracks,
   importLocalAudioFiles,
 } from '../services/musicProviders';
 import {
@@ -49,6 +50,7 @@ export interface ToastMessage {
 interface MusicContextValue {
   // Library
   libraryTracks: Track[];
+  repoTracks: Track[];
   favoriteTracks: Track[];
   cachedTracks: Track[];
   storageStats: StorageStats;
@@ -58,6 +60,7 @@ interface MusicContextValue {
   downloadTrack: (track: Track) => Promise<boolean>;
   cancelDownload: (trackId: string) => void;
   downloadAllFavorites: () => Promise<void>;
+  downloadAllRepoTracks: () => Promise<void>;
   removeCachedAudio: (trackId: string) => Promise<void>;
   deleteTrackCompletely: (trackId: string) => Promise<void>;
   clearDownloadedCache: () => Promise<void>;
@@ -101,6 +104,7 @@ interface MusicContextValue {
   setVolume: (vol: number) => void;
   setPlayMode: (mode: PlayMode) => void;
   cycleMode: () => void;
+  closePlayer: () => void;
 
   // Toasts
   toasts: ToastMessage[];
@@ -143,6 +147,7 @@ function readInitialVolume(): number {
 
 export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [libraryMap, setLibraryMap] = useState<Map<string, Track>>(new Map());
+  const [rawRepoTracks, setRawRepoTracks] = useState<Track[]>([]);
   const [isLibraryLoaded, setIsLibraryLoaded] = useState(false);
   const [storageStats, setStorageStats] = useState<StorageStats>({
     cachedCount: 0,
@@ -218,19 +223,29 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return map;
   }, [refreshStats]);
 
-  // Initial load from IndexedDB + restore last queue
+  // Initial load from IndexedDB + GitHub repo preloaded catalog + restore last queue
   useEffect(() => {
     let active = true;
     void (async () => {
-      const map = await refreshLibrary();
+      const [map, repoList] = await Promise.all([
+        refreshLibrary(),
+        fetchRepoPreloadedTracks(),
+      ]);
       if (!active) return;
+
+      setRawRepoTracks(repoList);
 
       try {
         const raw = localStorage.getItem(LAST_QUEUE_KEY);
         if (raw) {
           const saved = JSON.parse(raw) as { queue: Track[]; currentIndex: number };
           if (Array.isArray(saved.queue) && saved.queue.length > 0) {
-            const synced = saved.queue.map((t) => map.get(t.id) ?? t);
+            const repoMap = new Map(repoList.map((r) => [r.id, r]));
+            const synced = saved.queue.map((t) => {
+              const lib = map.get(t.id);
+              const repo = repoMap.get(t.id);
+              return lib ? { ...(repo ?? {}), ...t, ...lib } : repo ?? t;
+            });
             const idx = Math.min(
               Math.max(0, saved.currentIndex ?? 0),
               synced.length - 1,
@@ -265,6 +280,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             currentIndex: Math.min(currentIndex, compact.length - 1),
           }),
         );
+      } else {
+        localStorage.removeItem(LAST_QUEUE_KEY);
       }
     } catch {
       // ignore quota
@@ -741,6 +758,49 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setPlayMode(next);
   }, [setPlayMode]);
 
+  const closePlayer = useCallback(() => {
+    loadRequestIdRef.current += 1;
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
+    if (activeMediaArtUrlRef.current) {
+      URL.revokeObjectURL(activeMediaArtUrlRef.current);
+      activeMediaArtUrlRef.current = null;
+    }
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+      } catch {
+        // ignore
+      }
+    }
+    setIsPlaying(false);
+    setIsLoadingAudio(false);
+    setIsPlayingFromCache(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setPlaybackError(null);
+    setFullPlayerOpen(false);
+    setQueueOpen(false);
+    setQueue([]);
+    queueRef.current = [];
+    setCurrentIndex(-1);
+    currentIndexRef.current = -1;
+    try {
+      localStorage.removeItem(LAST_QUEUE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Library actions
   const mergeWithLibrary = useCallback(
     (tracks: Track[]) =>
@@ -859,11 +919,76 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [libraryMap],
   );
 
-  const libraryTracks = useMemo(
+  const repoTracks = useMemo(
     () =>
-      Array.from(libraryMap.values()).sort((a, b) => b.addedAt - a.addedAt),
-    [libraryMap],
+      rawRepoTracks.map((track) => {
+        const saved = libraryMap.get(track.id);
+        if (!saved) return track;
+        return {
+          ...track,
+          isFavorite: saved.isFavorite,
+          favoriteAddedAt: saved.favoriteAddedAt,
+          isCached: saved.isCached,
+          cachedAt: saved.cachedAt,
+          cachedSize: saved.cachedSize,
+          mimeType: saved.mimeType,
+        };
+      }),
+    [rawRepoTracks, libraryMap],
   );
+
+  const libraryTracks = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Track[] = [];
+    // Show GitHub repo preloaded songs first, followed by local/saved library tracks
+    for (const r of repoTracks) {
+      seen.add(r.id);
+      combined.push(r);
+    }
+    const savedSorted = Array.from(libraryMap.values()).sort(
+      (a, b) => b.addedAt - a.addedAt,
+    );
+    for (const s of savedSorted) {
+      if (!seen.has(s.id)) {
+        combined.push(s);
+      }
+    }
+    return combined;
+  }, [repoTracks, libraryMap]);
+
+  const downloadAllRepoTracks = useCallback(async () => {
+    const targets = repoTracks.filter((t) => !t.isCached && Boolean(t.streamUrl));
+    if (targets.length === 0) {
+      pushToast('所有仓库预存曲目均已离线缓存', 'info');
+      return;
+    }
+    if (!navigator.onLine) {
+      pushToast('当前离线，联网后即可一键缓存仓库曲目', 'error');
+      return;
+    }
+
+    setIsBatchDownloading(true);
+    let okCount = 0;
+    let failCount = 0;
+    const pool = [...targets];
+    const worker = async () => {
+      while (pool.length > 0) {
+        const item = pool.shift();
+        if (!item) break;
+        const ok = await downloadTrack(item);
+        if (ok) okCount += 1;
+        else failCount += 1;
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    setIsBatchDownloading(false);
+    pushToast(
+      failCount === 0
+        ? `已将全部 ${okCount} 首仓库曲目缓存至本机离线曲库`
+        : `已缓存 ${okCount} 首，${failCount} 首失败`,
+      failCount === 0 ? 'success' : 'info',
+    );
+  }, [repoTracks, downloadTrack, pushToast]);
 
   const downloadAllFavorites = useCallback(async () => {
     const targets = favoriteTracks.filter((t) => !t.isCached && Boolean(t.streamUrl));
@@ -975,6 +1100,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const value: MusicContextValue = {
     libraryTracks,
+    repoTracks,
     favoriteTracks,
     cachedTracks,
     storageStats,
@@ -984,6 +1110,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     downloadTrack,
     cancelDownload,
     downloadAllFavorites,
+    downloadAllRepoTracks,
     removeCachedAudio,
     deleteTrackCompletely,
     clearDownloadedCache,
@@ -1019,6 +1146,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setVolume,
     setPlayMode,
     cycleMode,
+    closePlayer,
 
     toasts,
     pushToast,

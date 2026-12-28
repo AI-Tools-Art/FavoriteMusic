@@ -98,8 +98,23 @@
 .mini-controls {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
+}
+
+.mini-close-btn {
+  color: var(--text-muted);
+}
+
+.mini-close-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+@media (max-width: 460px) {
+  .mini-mode-btn {
+    display: none;
+  }
 }
 
 .mini-play-btn {

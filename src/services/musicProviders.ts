@@ -3,6 +3,9 @@ import { parseFilenameMetadata, parseID3v2Buffer } from './id3Parser';
 import { saveArtworkBlob, saveAudioBlob, upsertTrack } from './db';
 
 const AUDIUS_API_BASE = 'https://api.audius.co/v1';
+const JAMENDO_API_BASE = 'https://api.jamendo.com/v3.0';
+const JAMENDO_CLIENT_ID = '2c9a11b9';
+const REPO_CACHE_STORAGE_KEY = 'fm_repo_catalog_v1';
 
 interface AudiusArtwork {
   '150x150'?: string;
@@ -98,6 +101,178 @@ export async function searchAudius(query: string, limit = 25): Promise<Track[]> 
   return list
     .filter((item) => item.id && item.is_streamable !== false && !item.stream_conditions)
     .map(mapAudiusTrack);
+}
+
+interface JamendoRawTrack {
+  id?: string | number;
+  name?: string;
+  artist_name?: string;
+  album_name?: string;
+  duration?: number;
+  image?: string;
+  album_image?: string;
+  audio?: string;
+}
+
+function mapJamendoTrack(raw: JamendoRawTrack): Track {
+  const idStr = String(raw.id ?? '');
+  const rawImage = raw.image || raw.album_image;
+  const artworkUrl = rawImage
+    ? rawImage.replace(/width=\d+/i, 'width=400')
+    : undefined;
+  return {
+    id: `jamendo:${idStr}`,
+    title: raw.name?.trim() || 'Untitled Track',
+    artist: raw.artist_name?.trim() || 'Jamendo Artist',
+    album: raw.album_name?.trim() || undefined,
+    duration: typeof raw.duration === 'number' && raw.duration > 0 ? raw.duration : 0,
+    artworkUrl,
+    // mp3d.jamendo.com serves full-length MP3 with Access-Control-Allow-Origin: * & Content-Length
+    streamUrl: `https://mp3d.jamendo.com/?trackid=${encodeURIComponent(idStr)}&format=mp32`,
+    source: 'jamendo',
+    isPreview: false,
+    isFavorite: false,
+    isCached: false,
+    addedAt: Date.now(),
+  };
+}
+
+export async function fetchJamendoTrending(limit = 24): Promise<Track[]> {
+  const params = new URLSearchParams({
+    client_id: JAMENDO_CLIENT_ID,
+    format: 'json',
+    limit: String(limit),
+    order: 'popularity_total',
+    audioformat: 'mp32',
+  });
+  const res = await fetch(`${JAMENDO_API_BASE}/tracks/?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error(`Jamendo 热门曲目请求失败 (${res.status})`);
+  }
+  const payload = (await res.json()) as {
+    headers?: { status?: string; error_message?: string };
+    results?: JamendoRawTrack[];
+  };
+  if (payload.headers?.status === 'failed') {
+    throw new Error(payload.headers.error_message || 'Jamendo 接口返回错误');
+  }
+  const list = Array.isArray(payload.results) ? payload.results : [];
+  return list.filter((item) => item.id).map(mapJamendoTrack);
+}
+
+export async function searchJamendo(query: string, limit = 25): Promise<Track[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return fetchJamendoTrending(limit);
+
+  const params = new URLSearchParams({
+    client_id: JAMENDO_CLIENT_ID,
+    format: 'json',
+    limit: String(limit),
+    search: trimmed,
+    order: 'popularity_total',
+    audioformat: 'mp32',
+  });
+  const res = await fetch(`${JAMENDO_API_BASE}/tracks/?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error(`Jamendo 搜索失败 (${res.status})`);
+  }
+  const payload = (await res.json()) as {
+    headers?: { status?: string; error_message?: string };
+    results?: JamendoRawTrack[];
+  };
+  if (payload.headers?.status === 'failed') {
+    throw new Error(payload.headers.error_message || 'Jamendo 搜索失败');
+  }
+  const list = Array.isArray(payload.results) ? payload.results : [];
+  return list.filter((item) => item.id).map(mapJamendoTrack);
+}
+
+export interface RepoManifestEntry {
+  file: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artwork?: string;
+  duration?: number;
+  genre?: string;
+  size?: number;
+}
+
+function encodeRelativePath(relPath: string): string {
+  return relPath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+function mapRepoEntries(entries: RepoManifestEntry[], baseUrl: string): Track[] {
+  const cleanBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  return entries
+    .filter((entry) => entry && typeof entry.file === 'string' && entry.file.trim())
+    .map((entry, idx) => {
+      const normalizedFile = entry.file.replace(/^\/+/, '');
+      const fallback = parseFilenameMetadata(normalizedFile.split('/').pop() || normalizedFile);
+      let artworkUrl: string | undefined;
+      if (entry.artwork) {
+        artworkUrl = /^https?:\/\//i.test(entry.artwork)
+          ? entry.artwork
+          : `${cleanBase}music/${encodeRelativePath(entry.artwork.replace(/^\/+/, ''))}`;
+      }
+      return {
+        id: `repo:${normalizedFile}`,
+        title: entry.title?.trim() || fallback.title,
+        artist: entry.artist?.trim() || fallback.artist || '仓库预存',
+        album: entry.album?.trim() || undefined,
+        duration: typeof entry.duration === 'number' && entry.duration > 0 ? entry.duration : 0,
+        artworkUrl,
+        streamUrl: `${cleanBase}music/${encodeRelativePath(normalizedFile)}`,
+        source: 'repo' as const,
+        genre: entry.genre?.trim() || undefined,
+        isPreview: false,
+        isFavorite: false,
+        isCached: false,
+        addedAt: idx,
+      };
+    });
+}
+
+export async function fetchRepoPreloadedTracks(): Promise<Track[]> {
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  const manifestUrl = `${baseUrl}music/manifest.json`;
+
+  try {
+    const res = await fetch(manifestUrl, { cache: 'no-cache' });
+    if (res.ok) {
+      const payload = (await res.json()) as { tracks?: RepoManifestEntry[] } | RepoManifestEntry[];
+      const entries = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.tracks)
+          ? payload.tracks
+          : [];
+      try {
+        localStorage.setItem(REPO_CACHE_STORAGE_KEY, JSON.stringify(entries));
+      } catch {
+        // ignore storage errors
+      }
+      return mapRepoEntries(entries, baseUrl);
+    }
+  } catch {
+    // Offline fallback below
+  }
+
+  try {
+    const cachedRaw = localStorage.getItem(REPO_CACHE_STORAGE_KEY);
+    if (cachedRaw) {
+      const parsed = JSON.parse(cachedRaw) as RepoManifestEntry[];
+      if (Array.isArray(parsed)) {
+        return mapRepoEntries(parsed, baseUrl);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return [];
 }
 
 interface ItunesRawItem {

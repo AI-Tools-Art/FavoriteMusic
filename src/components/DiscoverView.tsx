@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Disc3,
+  DownloadCloud,
+  Headphones,
   Loader2,
   Play,
   Radio,
@@ -14,13 +16,16 @@ import type { SearchProvider, Track } from '../types/music';
 import { useMusic } from '../context/MusicContext';
 import {
   fetchAudiusTrending,
+  fetchJamendoTrending,
   searchAudius,
   searchItunes,
+  searchJamendo,
 } from '../services/musicProviders';
 import { TrackRow } from './TrackRow';
 
 const QUICK_TAGS: Record<Exclude<SearchProvider, 'local'>, string[]> = {
   audius: ['Lo-Fi', 'Piano', 'Synthwave', 'Chill', 'Jazz', 'Acoustic', 'House', 'Ambient'],
+  jamendo: ['Piano', 'Lo-Fi', 'Ambient', 'Chillout', 'Acoustic', 'Jazz', 'Rock', 'Electronic'],
   itunes: ['周杰伦', '陈奕迅', '林俊杰', 'Taylor Swift', 'Daft Punk', '久石让', 'City Pop'],
 };
 
@@ -29,17 +34,30 @@ interface DiscoverViewProps {
 }
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
-  const { libraryTracks, mergeWithLibrary, playTrack, setPlayMode, playMode } = useMusic();
+  const {
+    libraryTracks,
+    repoTracks,
+    mergeWithLibrary,
+    playTrack,
+    setPlayMode,
+    playMode,
+    downloadAllRepoTracks,
+    isBatchDownloading,
+  } = useMusic();
 
-  const [provider, setProvider] = useState<SearchProvider>(() =>
-    isOnline ? 'audius' : 'local',
-  );
+  // Local + GitHub repo preloaded library is the 1st-priority default tab
+  const [provider, setProvider] = useState<SearchProvider>('local');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Track[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const searchReqIdRef = useRef(0);
+
+  const uncachedRepoCount = useMemo(
+    () => repoTracks.filter((t) => !t.isCached).length,
+    [repoTracks],
+  );
 
   const runSearch = useCallback(
     async (term: string, targetProvider: SearchProvider) => {
@@ -54,7 +72,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
 
       if (!navigator.onLine) {
         setIsLoading(false);
-        setError('当前处于离线状态，请切换到「本地曲库」或「离线缓存」播放已保存的音乐');
+        setError('当前处于离线状态，请切换到「本地已存曲库」或「离线缓存」播放已保存的音乐');
         return;
       }
 
@@ -66,6 +84,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           const data = term.trim()
             ? await searchAudius(term, 25)
             : await fetchAudiusTrending(24);
+          if (reqId !== searchReqIdRef.current) return;
+          setResults(data);
+          setHasSearched(Boolean(term.trim()));
+        } else if (targetProvider === 'jamendo') {
+          const data = term.trim()
+            ? await searchJamendo(term, 25)
+            : await fetchJamendoTrending(24);
           if (reqId !== searchReqIdRef.current) return;
           setResults(data);
           setHasSearched(Boolean(term.trim()));
@@ -88,14 +113,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
     [],
   );
 
-  // Load Audius trending on first visit while online
-  useEffect(() => {
-    if (provider === 'audius' && results.length === 0 && isOnline && !hasSearched) {
-      void runSearch('', 'audius');
-    }
-  }, [provider, results.length, isOnline, hasSearched, runSearch]);
-
-  // Switch automatically to local library if user starts offline
+  // Switch automatically to local library if user goes offline with no online results
   useEffect(() => {
     if (!isOnline && provider !== 'local' && results.length === 0) {
       setProvider('local');
@@ -124,7 +142,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
   const handleProviderChange = (next: SearchProvider) => {
     setProvider(next);
     setError(null);
-    if (next === 'local') return;
+    if (next === 'local') {
+      setIsLoading(false);
+      return;
+    }
+    setResults([]);
     if (next === 'itunes' && !query.trim()) {
       void runSearch('周杰伦', 'itunes');
     } else {
@@ -157,10 +179,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               provider === 'local'
-                ? '离线搜索我的收藏与本地音乐…'
-                : provider === 'itunes'
-                  ? '搜索主流歌手或歌名（iTunes 30s 试听）…'
-                  : '搜索曲名、艺人或风格（Audius 完整曲目）…'
+                ? '搜索仓库预存、已收藏与本地音乐…'
+                : provider === 'jamendo'
+                  ? '搜索免费完整曲目（Jamendo 曲库）…'
+                  : provider === 'itunes'
+                    ? '搜索主流歌手或歌名（iTunes 30s 试听）…'
+                    : '搜索曲名、艺人或风格（Audius 完整曲目）…'
             }
           />
           {query && (
@@ -170,7 +194,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
               aria-label="清除搜索词"
               onClick={() => {
                 setQuery('');
-                if (provider === 'audius') void runSearch('', 'audius');
+                if (provider === 'audius' || provider === 'jamendo') {
+                  void runSearch('', provider);
+                }
               }}
             >
               <X size={16} />
@@ -188,12 +214,32 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
         <button
           type="button"
           role="tab"
+          aria-selected={provider === 'local'}
+          className={`segment-btn ${provider === 'local' ? 'active' : ''}`}
+          onClick={() => handleProviderChange('local')}
+        >
+          <Disc3 size={14} />
+          本地已存曲库 ({libraryTracks.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={provider === 'audius'}
           className={`segment-btn ${provider === 'audius' ? 'active' : ''}`}
           onClick={() => handleProviderChange('audius')}
         >
           <Sparkles size={14} />
           Audius 完整曲目
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={provider === 'jamendo'}
+          className={`segment-btn ${provider === 'jamendo' ? 'active' : ''}`}
+          onClick={() => handleProviderChange('jamendo')}
+        >
+          <Headphones size={14} />
+          Jamendo 完整曲目
         </button>
         <button
           type="button"
@@ -205,16 +251,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           <Radio size={14} />
           iTunes 主流曲库 (30s)
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={provider === 'local'}
-          className={`segment-btn ${provider === 'local' ? 'active' : ''}`}
-          onClick={() => handleProviderChange('local')}
-        >
-          <Disc3 size={14} />
-          本地已存曲库 ({libraryTracks.length})
-        </button>
       </div>
 
       {!isOnline && provider !== 'local' && (
@@ -224,7 +260,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
               <WifiOff size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
               当前网络已断开
             </strong>
-            <span>在线搜索需要网络，您可以直接切换到本地曲库或离线缓存畅听已下载歌曲。</span>
+            <span>在线搜索需要网络，您可以直接切换到本地已存曲库或离线缓存畅听已保存歌曲。</span>
           </div>
           <button
             type="button"
@@ -255,33 +291,56 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
         <div>
           <h2 className="section-title">
             {provider === 'local'
-              ? '本地与收藏曲库检索'
-              : provider === 'itunes'
-                ? query.trim()
-                  ? `iTunes 搜索：${query}`
-                  : 'iTunes 主流曲库试听'
-                : hasSearched && query.trim()
-                  ? `Audius 搜索：${query}`
-                  : 'Audius 热门完整曲目'}
+              ? '本地与仓库预存曲库'
+              : provider === 'jamendo'
+                ? hasSearched && query.trim()
+                  ? `Jamendo 搜索：${query}`
+                  : 'Jamendo 热门完整曲目'
+                : provider === 'itunes'
+                  ? query.trim()
+                    ? `iTunes 搜索：${query}`
+                    : 'iTunes 主流曲库试听'
+                  : hasSearched && query.trim()
+                    ? `Audius 搜索：${query}`
+                    : 'Audius 热门完整曲目'}
           </h2>
           <div className="section-meta">
-            {provider === 'audius'
-              ? '免费开放完整音频 · 点击右侧下载图标即可缓存到 App 离线播放'
-              : provider === 'itunes'
-                ? '涵盖主流华语与欧美曲库（30 秒高质量试听片段，同样支持离线缓存）'
-                : '完全离线检索 · 包含您收藏、下载缓存和本地导入的全部歌曲'}
+            {provider === 'local'
+              ? '优先展示 GitHub 仓库 public/music/ 预存歌曲、本地导入文件及已收藏/缓存曲目'
+              : provider === 'jamendo'
+                ? 'Creative Commons 免版权完整 MP3 曲库 · 支持直接播放与下载离线缓存'
+                : provider === 'audius'
+                  ? '免费开放完整音频 · 点击右侧下载图标即可缓存到 App 离线播放'
+                  : '涵盖主流华语与欧美曲库（30 秒高质量试听片段，同样支持离线缓存）'}
           </div>
         </div>
-        {displayedTracks.length > 0 && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={handlePlayAllSequential}
-          >
-            <Play size={14} fill="currentColor" />
-            顺序播放 ({displayedTracks.length})
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {provider === 'local' && uncachedRepoCount > 0 && (
+            <button
+              type="button"
+              className="btn-secondary offline-accent"
+              disabled={isBatchDownloading}
+              onClick={() => void downloadAllRepoTracks()}
+            >
+              {isBatchDownloading ? (
+                <Loader2 size={14} className="spinner" />
+              ) : (
+                <DownloadCloud size={14} />
+              )}
+              缓存仓库曲目 ({uncachedRepoCount})
+            </button>
+          )}
+          {displayedTracks.length > 0 && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handlePlayAllSequential}
+            >
+              <Play size={14} fill="currentColor" />
+              顺序播放 ({displayedTracks.length})
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -314,17 +373,47 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
         <div className="empty-state">
           <Loader2 size={30} className="spinner" style={{ color: 'var(--accent)' }} />
           <h3>正在检索音乐…</h3>
-          <p>正在连接 {provider === 'audius' ? 'Audius' : 'iTunes'} 曲库，请稍候</p>
+          <p>
+            正在连接{' '}
+            {provider === 'audius'
+              ? 'Audius'
+              : provider === 'jamendo'
+                ? 'Jamendo'
+                : 'iTunes'}{' '}
+            曲库，请稍候
+          </p>
         </div>
       ) : displayedTracks.length === 0 ? (
         <div className="empty-state">
-          <Search size={30} />
-          <h3>没有找到匹配的曲目</h3>
+          <Disc3 size={30} />
+          <h3>
+            {provider === 'local' ? '本地已存曲库暂时为空' : '没有找到匹配的曲目'}
+          </h3>
           <p>
             {provider === 'local'
-              ? '本地曲库中还没有匹配结果，试试在线搜索或前往「导入」页上传本地 MP3/FLAC 文件。'
+              ? '你可以把 MP3/M4A/FLAC 音频直接放入 GitHub 仓库的 public/music/ 目录推送上线，或切换上方 Audius / Jamendo / iTunes 搜索并收藏下载。'
               : '换个关键词试试，或点击上方推荐标签探索新音乐。'}
           </p>
+          {provider === 'local' && (
+            <div className="hero-actions" style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => handleProviderChange('jamendo')}
+              >
+                <Headphones size={15} />
+                逛逛 Jamendo 完整曲目
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => handleProviderChange('audius')}
+              >
+                <Sparkles size={15} />
+                逛逛 Audius 热门
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="track-list">

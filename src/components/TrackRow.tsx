@@ -21,8 +21,10 @@ interface TrackRowProps {
 
 const SOURCE_LABEL: Record<Track['source'], string> = {
   audius: 'Audius',
+  jamendo: 'Jamendo',
   itunes: 'iTunes',
   local: '本地导入',
+  repo: '仓库预存',
   url: '直链',
 };
 
@@ -77,7 +79,11 @@ export const TrackRow: React.FC<TrackRowProps> = ({
               </span>
             )}
             {track.isPreview && <span className="badge badge-preview">30s 试听</span>}
-            <span className="badge badge-source">{SOURCE_LABEL[track.source]}</span>
+            <span
+              className={`badge ${track.source === 'repo' ? 'badge-repo' : 'badge-source'}`}
+            >
+              {SOURCE_LABEL[track.source]}
+            </span>
           </div>
         </div>
       </button>
