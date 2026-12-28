@@ -1,5 +1,76 @@
 [
   {
+    "file": "a_hisa - Town of Windmill.m4a",
+    "title": "Town of Windmill",
+    "artist": "a_hisa",
+    "album": "Single Collection",
+    "artwork": "a_hisa - Town of Windmill.jpg",
+    "duration": 142,
+    "genre": "インストゥルメンタル"
+  },
+  {
+    "file": "a_hisa - 舞い上がる因果交流.m4a",
+    "title": "舞い上がる因果交流",
+    "artist": "a_hisa",
+    "duration": 228
+  },
+  {
+    "file": "Ahrix - Nova.m4a",
+    "title": "Nova",
+    "artist": "Ahrix",
+    "album": "Nova - Single",
+    "artwork": "Ahrix - Nova.jpg",
+    "duration": 281,
+    "genre": "Electronic"
+  },
+  {
+    "file": "Alan Walker - Faded.m4a",
+    "title": "Faded",
+    "artist": "Alan Walker",
+    "album": "Faded - EP",
+    "artwork": "Alan Walker - Faded.jpg",
+    "duration": 212,
+    "genre": "Dance"
+  },
+  {
+    "file": "Bad Guy OST - Sub Title (Extended Version) - Bad Guy OST.m4a",
+    "title": "Sub Title (Extended Version) - Bad Guy OST",
+    "artist": "Bad Guy OST",
+    "duration": 164
+  },
+  {
+    "file": "BOYS LIKE GIRLS - The Great Escape.m4a",
+    "title": "The Great Escape",
+    "artist": "BOYS LIKE GIRLS",
+    "album": "Boys Like Girls (Bonus Track Version)",
+    "artwork": "BOYS LIKE GIRLS - The Great Escape.jpg",
+    "duration": 207,
+    "genre": "Alternative"
+  },
+  {
+    "file": "Brown Eyed Girls - Abracadabra.m4a",
+    "title": "Abracadabra",
+    "artist": "Brown Eyed Girls",
+    "album": "Sound-G",
+    "artwork": "Brown Eyed Girls - Abracadabra.jpg",
+    "duration": 259,
+    "genre": "K-Pop"
+  },
+  {
+    "file": "CAG (喜剧之王 BGM) - Here We Are Again.m4a",
+    "title": "Here We Are Again",
+    "artist": "CAG (喜剧之王 BGM)",
+    "album": "喜剧之王",
+    "duration": 162,
+    "genre": "Soundtrack"
+  },
+  {
+    "file": "Clinton Ngan - Spring Drops.m4a",
+    "title": "Spring Drops",
+    "artist": "Clinton Ngan",
+    "duration": 161
+  },
+  {
     "file": "Crazy Music Channel - Chicken Banana.m4a",
     "title": "Chicken Banana",
     "artist": "Crazy Music Channel",
@@ -7,6 +78,113 @@
     "artwork": "Crazy Music Channel - Chicken Banana.jpg",
     "duration": 132,
     "genre": "Pop"
+  },
+  {
+    "file": "Ennio Morricone - Cinema Paradiso (Love Theme).m4a",
+    "title": "Cinema Paradiso (Love Theme)",
+    "artist": "Ennio Morricone",
+    "album": "Cinema Paradiso",
+    "artwork": "Ennio Morricone - Cinema Paradiso (Love Theme).jpg",
+    "duration": 238,
+    "genre": "Soundtrack"
+  },
+  {
+    "file": "Foxtail-Grass Studio - 雲流れ.m4a",
+    "title": "雲流れ",
+    "artist": "Foxtail-Grass Studio",
+    "album": "東方萃夢想",
+    "duration": 256,
+    "genre": "Instrumental"
+  },
+  {
+    "file": "Frédéric Chopin - Three Preludes.m4a",
+    "title": "Three Preludes",
+    "artist": "Frédéric Chopin",
+    "duration": 433,
+    "genre": "Classical"
+  },
+  {
+    "file": "Giovanni Marradi - Just for You.m4a",
+    "title": "Just for You",
+    "artist": "Giovanni Marradi",
+    "duration": 260
+  },
+  {
+    "file": "Immediate Music - Tales of the Electric Romeo.m4a",
+    "title": "Tales of the Electric Romeo",
+    "artist": "Immediate Music",
+    "duration": 242
+  },
+  {
+    "file": "Isaac Shepard - Felicity.m4a",
+    "title": "Felicity",
+    "artist": "Isaac Shepard",
+    "album": "Deep Joy",
+    "artwork": "Isaac Shepard - Felicity.jpg",
+    "duration": 231,
+    "genre": "New Age"
+  },
+  {
+    "file": "JackonTC - One Punch Man (Sad Version Piano Cover).m4a",
+    "title": "One Punch Man (Sad Version Piano Cover)",
+    "artist": "JackonTC",
+    "album": "Sad Theme (One Punch Man) - Single",
+    "artwork": "JackonTC - One Punch Man (Sad Version Piano Cover).jpg",
+    "duration": 111,
+    "genre": "Jazz"
+  },
+  {
+    "file": "Justin Hurwitz - Mia & Sebastian’s Theme.m4a",
+    "title": "Mia & Sebastian’s Theme",
+    "artist": "Justin Hurwitz",
+    "album": "La La Land (Original Motion Picture Score)",
+    "artwork": "Justin Hurwitz - Mia & Sebastian’s Theme.jpg",
+    "duration": 97,
+    "genre": "Soundtrack"
+  },
+  {
+    "file": "Ken Arai - NEXT TO YOU.m4a",
+    "title": "NEXT TO YOU",
+    "artist": "Ken Arai",
+    "album": "寄生獣 セイの格率 オリジナル・サウンドトラック",
+    "artwork": "Ken Arai - NEXT TO YOU.jpg",
+    "duration": 225,
+    "genre": "アニメ"
+  },
+  {
+    "file": "Lisa Lynne & Aryeh Frankfurter - Autumn Waltz.m4a",
+    "title": "Autumn Waltz",
+    "artist": "Lisa Lynne & Aryeh Frankfurter",
+    "album": "Weaving Worlds",
+    "artwork": "Lisa Lynne & Aryeh Frankfurter - Autumn Waltz.jpg",
+    "duration": 286,
+    "genre": "New Age"
+  },
+  {
+    "file": "Ludwig van Beethoven - Sonata for Cello and Piano No. 2 in G Minor, Op. 5 No. 2.m4a",
+    "title": "Sonata for Cello and Piano No. 2 in G Minor, Op. 5 No. 2",
+    "artist": "Ludwig van Beethoven",
+    "album": "Cello Sonatas, Op. 5",
+    "duration": 1174,
+    "genre": "Classical"
+  },
+  {
+    "file": "MAKSIM - Croatian Rhapsody.m4a",
+    "title": "Croatian Rhapsody",
+    "artist": "MAKSIM",
+    "album": "Croatian Rhapsody",
+    "artwork": "MAKSIM - Croatian Rhapsody.jpg",
+    "duration": 272,
+    "genre": "Instrumental"
+  },
+  {
+    "file": "MUSASHI PROJECT - Naruto Main Theme.m4a",
+    "title": "Naruto Main Theme",
+    "artist": "MUSASHI PROJECT",
+    "album": "NARUTO ORIGINAL SOUNDTRACK",
+    "artwork": "MUSASHI PROJECT - Naruto Main Theme.jpg",
+    "duration": 267,
+    "genre": "Anime"
   },
   {
     "file": "Network Music Ensemble - Go Time.m4a",
@@ -18,6 +196,107 @@
     "genre": "Rock"
   },
   {
+    "file": "Nightwish - Last of the Wilds.m4a",
+    "title": "Last of the Wilds",
+    "artist": "Nightwish",
+    "album": "Dark Passion Play",
+    "artwork": "Nightwish - Last of the Wilds.jpg",
+    "duration": 337,
+    "genre": "Hard Rock"
+  },
+  {
+    "file": "Noicybino - Hesitate.m4a",
+    "title": "Hesitate",
+    "artist": "Noicybino",
+    "album": "L. A. N. E",
+    "artwork": "Noicybino - Hesitate.jpg",
+    "duration": 212,
+    "genre": "新世紀"
+  },
+  {
+    "file": "Phil Coulter - Pier Avenue.m4a",
+    "title": "Pier Avenue",
+    "artist": "Phil Coulter",
+    "album": "Return to Tranquility",
+    "artwork": "Phil Coulter - Pier Avenue.jpg",
+    "duration": 174,
+    "genre": "Traditional Folk"
+  },
+  {
+    "file": "PSY - Gangnam Style.m4a",
+    "title": "Gangnam Style",
+    "artist": "PSY",
+    "album": "PSY 6 (Six Rules), Pt. 1",
+    "duration": 252,
+    "genre": "K-Pop"
+  },
+  {
+    "file": "PSY - Gentleman.m4a",
+    "title": "Gentleman",
+    "artist": "PSY",
+    "album": "Gentleman - Single",
+    "duration": 233,
+    "genre": "K-Pop"
+  },
+  {
+    "file": "Rainy Day - Destiny (Piano Version).m4a",
+    "title": "Destiny (Piano Version)",
+    "artist": "Rainy Day",
+    "duration": 256
+  },
+  {
+    "file": "The Chainsmokers & Coldplay - Something Just Like This (钢琴版).m4a",
+    "title": "Something Just Like This (钢琴版)",
+    "artist": "The Chainsmokers & Coldplay",
+    "duration": 61,
+    "genre": "Dance"
+  },
+  {
+    "file": "The Pancakes - 日落.入夜.m4a",
+    "title": "日落.入夜",
+    "artist": "The Pancakes",
+    "album": "1,2,3,4,5,6, Cheese!",
+    "artwork": "The Pancakes - 日落.入夜.jpg",
+    "duration": 155,
+    "genre": "流行樂"
+  },
+  {
+    "file": "Thomas Greenberg - The Right Path.m4a",
+    "title": "The Right Path",
+    "artist": "Thomas Greenberg",
+    "album": "Age of Innocence",
+    "artwork": "Thomas Greenberg - The Right Path.jpg",
+    "duration": 143,
+    "genre": "Children's Music"
+  },
+  {
+    "file": "Tigers Jaw - June.m4a",
+    "title": "June",
+    "artist": "Tigers Jaw",
+    "album": "Spin",
+    "artwork": "Tigers Jaw - June.jpg",
+    "duration": 203,
+    "genre": "Alternative"
+  },
+  {
+    "file": "Two Steps from Hell - Strength of a Thousand Men.m4a",
+    "title": "Strength of a Thousand Men",
+    "artist": "Two Steps from Hell",
+    "album": "Archangel",
+    "artwork": "Two Steps from Hell - Strength of a Thousand Men.jpg",
+    "duration": 398,
+    "genre": "Soundtrack"
+  },
+  {
+    "file": "Us The Duo - One Last Dance.m4a",
+    "title": "One Last Dance",
+    "artist": "Us The Duo",
+    "album": "Public Record - EP",
+    "artwork": "Us The Duo - One Last Dance.jpg",
+    "duration": 229,
+    "genre": "Pop"
+  },
+  {
     "file": "Varien - Future Funk.m4a",
     "title": "Future Funk",
     "artist": "Varien",
@@ -25,5 +304,156 @@
     "artwork": "Varien - Future Funk.jpg",
     "duration": 122,
     "genre": "Electronic"
+  },
+  {
+    "file": "何潔 - 現在到永遠.m4a",
+    "title": "現在到永遠",
+    "artist": "何潔",
+    "album": "現在到永遠 - Single",
+    "artwork": "何潔 - 現在到永遠.jpg",
+    "duration": 280,
+    "genre": "Mandopop"
+  },
+  {
+    "file": "南徵北戰NZBZ - 不願回頭 (影片剪輯版).m4a",
+    "title": "不願回頭 (影片剪輯版)",
+    "artist": "南徵北戰NZBZ",
+    "album": "僞流行",
+    "artwork": "南徵北戰NZBZ - 不願回頭 (影片剪輯版).jpg",
+    "duration": 208,
+    "genre": "嘻哈/饒舌"
+  },
+  {
+    "file": "周子琰 - 风起来的时光.m4a",
+    "title": "风起来的时光",
+    "artist": "周子琰",
+    "album": "风起来的时光",
+    "artwork": "周子琰 - 风起来的时光.jpg",
+    "duration": 303,
+    "genre": "Mandopop"
+  },
+  {
+    "file": "周杰伦 MappleZS - 最长的电影 (钢琴版).m4a",
+    "title": "最长的电影 (钢琴版)",
+    "artist": "周杰伦 / MappleZS",
+    "album": "周杰倫2007世界巡迴演唱會",
+    "artwork": "周杰伦 MappleZS - 最长的电影 (钢琴版).jpg",
+    "duration": 244,
+    "genre": "華語流行樂"
+  },
+  {
+    "file": "四季音色 - 雨夜.m4a",
+    "title": "雨夜",
+    "artist": "四季音色",
+    "album": "雨夜",
+    "artwork": "四季音色 - 雨夜.jpg",
+    "duration": 179
+  },
+  {
+    "file": "展展與羅羅 - 沙漠駱駝.m4a",
+    "title": "沙漠駱駝",
+    "artist": "展展與羅羅",
+    "album": "沙漠駱駝 - Single",
+    "artwork": "展展與羅羅 - 沙漠駱駝.jpg",
+    "duration": 338,
+    "genre": "華語流行樂"
+  },
+  {
+    "file": "房東的貓 - 雲煙成雨.m4a",
+    "title": "雲煙成雨",
+    "artist": "房東的貓",
+    "album": "雲煙成雨 - Single",
+    "artwork": "房東的貓 - 雲煙成雨.jpg",
+    "duration": 241,
+    "genre": "華語流行樂"
+  },
+  {
+    "file": "暗杠 - 說書人 (with 寅子).m4a",
+    "title": "說書人 (with 寅子)",
+    "artist": "暗杠",
+    "album": "說書人 (with 寅子) - Single",
+    "artwork": "暗杠 - 說書人 (with 寅子).jpg",
+    "duration": 179,
+    "genre": "華語流行樂"
+  },
+  {
+    "file": "森口博子 - 星より先に見つけてあげる.m4a",
+    "title": "星より先に見つけてあげる",
+    "artist": "森口博子",
+    "album": "星より先に見つけてあげる - EP",
+    "artwork": "森口博子 - 星より先に見つけてあげる.jpg",
+    "duration": 260,
+    "genre": "アニメ"
+  },
+  {
+    "file": "王楠 - 如果我们不曾相遇 (DJ何鹏版).m4a",
+    "title": "如果我们不曾相遇 (DJ何鹏版)",
+    "artist": "王楠",
+    "album": "如果我們不曾相遇 - Single",
+    "artwork": "王楠 - 如果我们不曾相遇 (DJ何鹏版).jpg",
+    "duration": 250,
+    "genre": "華語流行樂"
+  },
+  {
+    "file": "羽肿 - Rain after Summer.m4a",
+    "title": "Rain after Summer",
+    "artist": "羽肿",
+    "album": "Rain after Summer - Single",
+    "artwork": "羽肿 - Rain after Summer.jpg",
+    "duration": 345,
+    "genre": "Easy Listening"
+  },
+  {
+    "file": "翘课迟到×泥鳅 - 小城谣.m4a",
+    "title": "小城谣",
+    "artist": "翘课迟到×泥鳅",
+    "duration": 254,
+    "genre": "Mandopop"
+  },
+  {
+    "file": "赵海洋 - 时间煮雨 (钢琴演奏).m4a",
+    "title": "时间煮雨 (钢琴演奏)",
+    "artist": "赵海洋",
+    "album": "鋼琴心情之中國風",
+    "artwork": "赵海洋 - 时间煮雨 (钢琴演奏).jpg",
+    "duration": 260,
+    "genre": "華語流行樂"
+  },
+  {
+    "file": "赵海洋 - 童话 (夜色钢琴曲).m4a",
+    "title": "童话 (夜色钢琴曲)",
+    "artist": "赵海洋",
+    "duration": 258
+  },
+  {
+    "file": "逃跑计划 - 夜空中最亮的星.m4a",
+    "title": "夜空中最亮的星",
+    "artist": "逃跑计划",
+    "duration": 275
+  },
+  {
+    "file": "鄧超 - 無敵.m4a",
+    "title": "無敵",
+    "artist": "鄧超",
+    "album": "無敵 - Single",
+    "artwork": "鄧超 - 無敵.jpg",
+    "duration": 90,
+    "genre": "Pop"
+  },
+  {
+    "file": "高旗 - 每次都想擁抱你.m4a",
+    "title": "每次都想擁抱你",
+    "artist": "高旗",
+    "album": "生命是一次奇遇",
+    "artwork": "高旗 - 每次都想擁抱你.jpg",
+    "duration": 262,
+    "genre": "華語搖滾"
+  },
+  {
+    "file": "단비 (Sweet Rain) - 올해도 니가 그리운 날 (The Days Of Miss You).m4a",
+    "title": "올해도 니가 그리운 날 (The Days Of Miss You)",
+    "artist": "단비 (Sweet Rain)",
+    "duration": 236,
+    "genre": "K-Pop"
   }
 ]
