@@ -7,6 +7,11 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
+export interface RefreshResult {
+  ok: boolean;
+  reason?: string;
+}
+
 export interface PWAStatus {
   isOnline: boolean;
   isInstalled: boolean;
@@ -14,13 +19,18 @@ export interface PWAStatus {
   canPromptInstall: boolean;
   offlineReady: boolean;
   needRefresh: boolean;
+  isRefreshingVersion: boolean;
+  justRefreshed: boolean;
+  buildId: string;
   promptInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
   applyUpdate: () => void;
+  forceRefreshLatest: () => Promise<RefreshResult>;
   dismissInstallBanner: () => void;
   bannerDismissed: boolean;
 }
 
 const DISMISS_KEY = 'fm_install_banner_dismissed';
+const REFRESHED_SESSION_KEY = 'fm_just_refreshed';
 
 export function usePWAInstall(): PWAStatus {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -37,6 +47,8 @@ export function usePWAInstall(): PWAStatus {
   });
   const [offlineReady, setOfflineReady] = useState(false);
   const [needRefresh, setNeedRefresh] = useState(false);
+  const [isRefreshingVersion, setIsRefreshingVersion] = useState(false);
+  const [justRefreshed, setJustRefreshed] = useState(false);
   const [updateSWFn, setUpdateSWFn] = useState<((reload?: boolean) => Promise<void>) | null>(
     null,
   );
@@ -53,7 +65,29 @@ export function usePWAInstall(): PWAStatus {
     /iPad|iPhone|iPod/.test(navigator.userAgent) &&
     !(window as unknown as { MSStream?: unknown }).MSStream;
 
+  const buildId =
+    typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev';
+
   useEffect(() => {
+    // Clean temporary cache-buster query param after forced version refresh
+    try {
+      const currentUrl = new URL(window.location.href);
+      if (currentUrl.searchParams.has('_v')) {
+        currentUrl.searchParams.delete('_v');
+        const cleaned =
+          currentUrl.pathname +
+          (currentUrl.searchParams.toString() ? `?${currentUrl.searchParams.toString()}` : '') +
+          currentUrl.hash;
+        window.history.replaceState({}, '', cleaned);
+      }
+      if (sessionStorage.getItem(REFRESHED_SESSION_KEY) === '1') {
+        sessionStorage.removeItem(REFRESHED_SESSION_KEY);
+        setJustRefreshed(true);
+      }
+    } catch {
+      // ignore URL/sessionStorage errors
+    }
+
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
@@ -112,13 +146,63 @@ export function usePWAInstall(): PWAStatus {
     return outcome;
   }, [deferredPrompt]);
 
+  /**
+   * Guarantees fetching the latest GitHub Pages deployment by:
+   * 1. Verifying live connectivity to index.html (cache: 'no-store') before touching local shell cache.
+   * 2. Unregistering old Service Workers and purging Cache Storage ONLY (IndexedDB music & favorites stay untouched).
+   * 3. Reloading via a cache-busting query param to bypass GitHub Pages HTTP max-age cache.
+   */
+  const forceRefreshLatest = useCallback(async (): Promise<RefreshResult> => {
+    if (!navigator.onLine) {
+      return { ok: false, reason: '当前处于离线状态，联网后可刷新获取最新版本' };
+    }
+
+    setIsRefreshingVersion(true);
+    try {
+      const bust = String(Date.now());
+      const probeUrl = `${import.meta.env.BASE_URL}index.html?_v=${bust}`;
+      const res = await fetch(probeUrl, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        setIsRefreshingVersion(false);
+        return { ok: false, reason: `无法连接 GitHub Pages (HTTP ${res.status})` };
+      }
+
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+      }
+
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key).catch(() => false)));
+      }
+
+      try {
+        sessionStorage.setItem(REFRESHED_SESSION_KEY, '1');
+      } catch {
+        // ignore
+      }
+
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('_v', bust);
+      window.location.replace(nextUrl.toString());
+      return { ok: true };
+    } catch {
+      setIsRefreshingVersion(false);
+      return { ok: false, reason: '网络连接失败，请稍后重试' };
+    }
+  }, []);
+
   const applyUpdate = useCallback(() => {
     if (updateSWFn) {
       void updateSWFn(true);
     } else {
-      window.location.reload();
+      void forceRefreshLatest();
     }
-  }, [updateSWFn]);
+  }, [updateSWFn, forceRefreshLatest]);
 
   const dismissInstallBanner = useCallback(() => {
     setBannerDismissed(true);
@@ -136,8 +220,12 @@ export function usePWAInstall(): PWAStatus {
     canPromptInstall: Boolean(deferredPrompt) && !isInstalled,
     offlineReady,
     needRefresh,
+    isRefreshingVersion,
+    justRefreshed,
+    buildId,
     promptInstall,
     applyUpdate,
+    forceRefreshLatest,
     dismissInstallBanner,
     bannerDismissed,
   };

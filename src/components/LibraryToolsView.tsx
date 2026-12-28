@@ -117,16 +117,25 @@ export const LibraryToolsView: React.FC<LibraryToolsViewProps> = ({ pwa }) => {
               {pwa.canPromptInstall ? '一键安装到主屏幕' : '查看 Chrome 安装步骤'}
             </button>
           )}
-          {pwa.needRefresh && (
-            <button
-              type="button"
-              className="btn-secondary offline-accent"
-              onClick={pwa.applyUpdate}
-            >
-              <RefreshCw size={15} />
-              更新到最新版本
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn-secondary offline-accent"
+            disabled={pwa.isRefreshingVersion}
+            onClick={async () => {
+              pushToast('正在从 GitHub 拉取最新版本…', 'info');
+              const res = await pwa.forceRefreshLatest();
+              if (!res.ok && res.reason) pushToast(res.reason, 'error');
+            }}
+          >
+            <RefreshCw
+              size={15}
+              className={pwa.isRefreshingVersion ? 'spinner' : ''}
+            />
+            {pwa.isRefreshingVersion ? '正在更新…' : '强制拉取 GitHub 最新版'}
+          </button>
+          <span className="badge badge-source tabular-nums" style={{ padding: '6px 10px', fontSize: 12 }}>
+            版本 {pwa.buildId}
+          </span>
           {pwa.offlineReady && (
             <span className="badge badge-offline" style={{ padding: '6px 10px', fontSize: 12 }}>
               <CheckCircle2 size={13} />

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   FolderPlus,
@@ -32,6 +32,20 @@ const AppShell: React.FC = () => {
     currentTrack,
     pushToast,
   } = useMusic();
+
+  useEffect(() => {
+    if (pwa.justRefreshed) {
+      pushToast(`已刷新至 GitHub 最新版本 (${pwa.buildId})`, 'success');
+    }
+  }, [pwa.justRefreshed, pwa.buildId, pushToast]);
+
+  const handleForceRefresh = async () => {
+    pushToast('正在从 GitHub 拉取最新版本…', 'info');
+    const result = await pwa.forceRefreshLatest();
+    if (!result.ok && result.reason) {
+      pushToast(result.reason, 'error');
+    }
+  };
 
   const handleInstall = async () => {
     const res = await pwa.promptInstall();
@@ -75,8 +89,24 @@ const AppShell: React.FC = () => {
             alt="FavoriteMusic Logo"
             className="brand-logo"
           />
-          <div>
-            <h1 className="brand-title">FavoriteMusic</h1>
+          <div className="brand-text">
+            <div className="brand-title-row">
+              <h1 className="brand-title">FavoriteMusic</h1>
+              <button
+                type="button"
+                className={`refresh-version-btn ${pwa.needRefresh ? 'has-update' : ''}`}
+                disabled={pwa.isRefreshingVersion}
+                title={`拉取 GitHub 最新版本（当前构建 ${pwa.buildId}，不影响本地已缓存歌曲）`}
+                aria-label="刷新获取 GitHub 最新版本"
+                onClick={() => void handleForceRefresh()}
+              >
+                <RefreshCw
+                  size={13}
+                  className={pwa.isRefreshingVersion ? 'spinner' : ''}
+                />
+                <span>{pwa.isRefreshingVersion ? '更新中' : '刷新'}</span>
+              </button>
+            </div>
             <div className="brand-subtitle">Offline-first PWA</div>
           </div>
         </div>
@@ -130,8 +160,24 @@ const AppShell: React.FC = () => {
               alt="FavoriteMusic"
               className="brand-logo"
             />
-            <div>
-              <h1 className="brand-title">FavoriteMusic</h1>
+            <div className="brand-text">
+              <div className="brand-title-row">
+                <h1 className="brand-title">FavoriteMusic</h1>
+                <button
+                  type="button"
+                  className={`refresh-version-btn ${pwa.needRefresh ? 'has-update' : ''}`}
+                  disabled={pwa.isRefreshingVersion}
+                  title={`拉取 GitHub 最新版本（当前构建 ${pwa.buildId}，不影响本地已缓存歌曲）`}
+                  aria-label="刷新获取 GitHub 最新版本"
+                  onClick={() => void handleForceRefresh()}
+                >
+                  <RefreshCw
+                    size={12}
+                    className={pwa.isRefreshingVersion ? 'spinner' : ''}
+                  />
+                  <span>{pwa.isRefreshingVersion ? '更新中' : '刷新'}</span>
+                </button>
+              </div>
               <div className="brand-subtitle">离线优先音乐 App</div>
             </div>
           </div>
@@ -178,7 +224,7 @@ const AppShell: React.FC = () => {
             <button
               type="button"
               className="btn-secondary offline-accent"
-              onClick={pwa.applyUpdate}
+              onClick={() => void handleForceRefresh()}
             >
               <RefreshCw size={14} />
               立即更新

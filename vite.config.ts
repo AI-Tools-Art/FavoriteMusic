@@ -5,9 +5,16 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'VITE_');
   const base = env.VITE_BASE_PATH || '/FavoriteMusic/';
+  const buildId = new Date()
+    .toISOString()
+    .replace(/[-:T]/g, '')
+    .slice(0, 12);
 
   return {
     base,
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       VitePWA({
