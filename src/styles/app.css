@@ -24,29 +24,29 @@
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
-  padding-top: calc(var(--header-height) + var(--safe-top));
-  padding-bottom: calc(var(--nav-height) + var(--mini-player-height) + var(--safe-bottom) + 28px);
+  padding-top: var(--header-height);
+  padding-bottom: calc(var(--nav-height) + var(--mini-player-height) + 20px);
 }
 
 .app-body.no-player {
-  padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 24px);
+  padding-bottom: calc(var(--nav-height) + 16px);
 }
 
-/* Fixed, full-width, opaque #090a0f top bar: satisfies iOS 26+ WebKit's
-   fixed-color-extension rule so the system replaces its Liquid Glass
-   top scroll-edge blur scrim with solid #090a0f above the header. */
+/* Fixed, full-width, opaque #090a0f top bar: matches CalculatorSPA's iOS 26+
+   fixed-color-extension rule (no viewport-fit=cover, no black-translucent) so
+   the system replaces the Liquid Glass top blur scrim with solid #090a0f. */
 .top-header {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   z-index: 30;
-  min-height: calc(var(--header-height) + var(--safe-top));
+  height: var(--header-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: calc(12px + var(--safe-top)) 16px 12px;
+  padding: 0 14px;
   background-color: var(--bg-canvas);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -383,7 +383,7 @@
 /* Segmented Tabs & Chips */
 .segment-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;
   scrollbar-width: none;
@@ -394,17 +394,18 @@
 }
 
 .segment-btn {
-  padding: 8px 14px;
+  padding: 6px 8.5px;
   border-radius: var(--radius-full);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.18s ease;
 }
 
@@ -913,18 +914,16 @@
   }
 }
 
-/* Bottom Navigation Bar (Mobile / PWA) */
+/* Bottom Navigation Bar (Mobile / PWA) - solid opaque bar matching canvas
+   for crisp iOS 26+ fixed-color-extension at the bottom edge */
 .bottom-nav {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 40;
-  height: calc(var(--nav-height) + var(--safe-bottom));
-  padding-bottom: var(--safe-bottom);
-  background: var(--bg-glass-strong);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  height: var(--nav-height);
+  background-color: var(--bg-canvas);
   border-top: 1px solid var(--border-subtle);
   display: grid;
   grid-template-columns: repeat(4, 1fr);

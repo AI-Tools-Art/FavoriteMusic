@@ -27,12 +27,12 @@
   --radius-lg: 22px;
   --radius-full: 999px;
 
-  --header-height: 62px;
-  --nav-height: 66px;
-  --mini-player-height: 68px;
+  --header-height: 56px;
+  --nav-height: 56px;
+  --mini-player-height: 64px;
   --sidebar-width: 264px;
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: 0px;
+  --safe-top: 0px;
 
   --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.55);
   --shadow-glow: 0 10px 30px rgba(255, 77, 109, 0.25);

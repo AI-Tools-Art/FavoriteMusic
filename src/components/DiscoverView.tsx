@@ -219,7 +219,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           onClick={() => handleProviderChange('local')}
         >
           <Disc3 size={14} />
-          本地已存曲库 ({libraryTracks.length})
+          本地
         </button>
         <button
           type="button"
@@ -229,7 +229,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           onClick={() => handleProviderChange('audius')}
         >
           <Sparkles size={14} />
-          Audius 完整曲目
+          Audius
         </button>
         <button
           type="button"
@@ -239,7 +239,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           onClick={() => handleProviderChange('jamendo')}
         >
           <Headphones size={14} />
-          Jamendo 完整曲目
+          Jamendo
         </button>
         <button
           type="button"
@@ -249,7 +249,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           onClick={() => handleProviderChange('itunes')}
         >
           <Radio size={14} />
-          iTunes 主流曲库 (30s)
+          iTunes(30s)
         </button>
       </div>
 
