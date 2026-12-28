@@ -7,5 +7,23 @@
     "artwork": "Crazy Music Channel - Chicken Banana.jpg",
     "duration": 132,
     "genre": "Pop"
+  },
+  {
+    "file": "Network Music Ensemble - Go Time.m4a",
+    "title": "Go Time",
+    "artist": "Network Music Ensemble",
+    "album": "Big Beat Orchestra",
+    "artwork": "Network Music Ensemble - Go Time.jpg",
+    "duration": 136,
+    "genre": "Rock"
+  },
+  {
+    "file": "Varien - Future Funk.m4a",
+    "title": "Future Funk",
+    "artist": "Varien",
+    "album": "Pick Your Poison Vol. 01",
+    "artwork": "Varien - Future Funk.jpg",
+    "duration": 122,
+    "genre": "Electronic"
   }
 ]
