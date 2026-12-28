@@ -111,16 +111,100 @@ interface ItunesRawItem {
   primaryGenreName?: string;
 }
 
-/**
- * Search iTunes via JSONP so static GitHub Pages deployments never hit CORS blocks.
- * Note: iTunes preview streams are 30-second AAC/M4A clips with CORS `*` (downloadable!).
- */
-export function searchItunes(query: string, limit = 25): Promise<Track[]> {
-  const trimmed = query.trim();
-  if (!trimmed) return Promise.resolve([]);
+interface DeezerRawItem {
+  id?: number;
+  title?: string;
+  preview?: string;
+  artist?: { name?: string };
+  album?: {
+    title?: string;
+    cover_big?: string;
+    cover_medium?: string;
+    cover_xl?: string;
+  };
+}
 
+function mapItunesItems(items: ItunesRawItem[]): Track[] {
+  return items
+    .filter((item) => item.trackId && item.previewUrl)
+    .map((item) => ({
+      id: `itunes:${item.trackId}`,
+      title: item.trackName?.trim() || '未知曲目',
+      artist: item.artistName?.trim() || '未知艺人',
+      album: item.collectionName?.trim(),
+      // Preview clip is ~30s even though full track duration may be longer
+      duration: 30,
+      artworkUrl: item.artworkUrl100
+        ? item.artworkUrl100.replace(/100x100bb/i, '600x600bb')
+        : undefined,
+      streamUrl: item.previewUrl,
+      source: 'itunes',
+      genre: item.primaryGenreName,
+      isPreview: true,
+      isFavorite: false,
+      isCached: false,
+      addedAt: Date.now(),
+    }));
+}
+
+function mapDeezerItems(items: DeezerRawItem[]): Track[] {
+  return items
+    .filter((item) => item.id && item.preview)
+    .map((item) => ({
+      id: `itunes:dz_${item.id}`,
+      title: item.title?.trim() || '未知曲目',
+      artist: item.artist?.name?.trim() || '未知艺人',
+      album: item.album?.title?.trim(),
+      duration: 30,
+      artworkUrl:
+        item.album?.cover_big ||
+        item.album?.cover_medium ||
+        item.album?.cover_xl ||
+        undefined,
+      streamUrl: item.preview,
+      source: 'itunes',
+      isPreview: true,
+      isFavorite: false,
+      isCached: false,
+      addedAt: Date.now(),
+    }));
+}
+
+async function fetchItunesDirect(query: string, limit: number): Promise<Track[]> {
+  const params = new URLSearchParams({
+    term: query,
+    media: 'music',
+    entity: 'song',
+    limit: String(limit),
+    country: 'US',
+  });
+  const url = `https://itunes.apple.com/search?${params.toString()}`;
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      mode: 'cors',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const rawText = await res.text();
+    const data = JSON.parse(rawText) as { results?: ItunesRawItem[] };
+    const items = Array.isArray(data?.results) ? data.results : [];
+    return mapItunesItems(items);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function loadJsonp<T>(buildUrl: (callbackName: string) => string, timeoutMs = 9000): Promise<T> {
   return new Promise((resolve, reject) => {
-    const callbackName = `__fmItunesCb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const callbackName = `__fmJsonp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const script = document.createElement('script');
     const win = window as unknown as Record<string, unknown>;
 
@@ -134,37 +218,15 @@ export function searchItunes(query: string, limit = 25): Promise<Track[]> {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error('iTunes 搜索超时，请检查网络连接'));
-    }, 12000);
+      reject(new Error('请求超时'));
+    }, timeoutMs);
 
-    win[callbackName] = (data: { results?: ItunesRawItem[] }) => {
+    win[callbackName] = (data: T) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
       cleanup();
-
-      const items = Array.isArray(data?.results) ? data.results : [];
-      const tracks: Track[] = items
-        .filter((item) => item.trackId && item.previewUrl)
-        .map((item) => ({
-          id: `itunes:${item.trackId}`,
-          title: item.trackName?.trim() || '未知曲目',
-          artist: item.artistName?.trim() || '未知艺人',
-          album: item.collectionName?.trim(),
-          // Preview clip is ~30s even though full track duration may be longer
-          duration: 30,
-          artworkUrl: item.artworkUrl100
-            ? item.artworkUrl100.replace(/100x100bb/i, '600x600bb')
-            : undefined,
-          streamUrl: item.previewUrl,
-          source: 'itunes',
-          genre: item.primaryGenreName,
-          isPreview: true,
-          isFavorite: false,
-          isCached: false,
-          addedAt: Date.now(),
-        }));
-      resolve(tracks);
+      resolve(data);
     };
 
     script.onerror = () => {
@@ -172,20 +234,80 @@ export function searchItunes(query: string, limit = 25): Promise<Track[]> {
       settled = true;
       window.clearTimeout(timer);
       cleanup();
-      reject(new Error('无法连接到 iTunes 曲库'));
+      reject(new Error('脚本加载被拦截或网络不可达'));
     };
 
+    script.async = true;
+    script.src = buildUrl(callbackName);
+    document.head.appendChild(script);
+  });
+}
+
+async function fetchItunesJsonp(query: string, limit: number): Promise<Track[]> {
+  const data = await loadJsonp<{ results?: ItunesRawItem[] }>((callbackName) => {
     const params = new URLSearchParams({
-      term: trimmed,
+      term: query,
       media: 'music',
       entity: 'song',
       limit: String(limit),
       country: 'US',
       callback: callbackName,
     });
-    script.src = `https://itunes.apple.com/search?${params.toString()}`;
-    document.head.appendChild(script);
+    return `https://itunes.apple.com/search?${params.toString()}`;
   });
+  const items = Array.isArray(data?.results) ? data.results : [];
+  return mapItunesItems(items);
+}
+
+async function fetchDeezerFallback(query: string, limit: number): Promise<Track[]> {
+  const data = await loadJsonp<{ data?: DeezerRawItem[] }>((callbackName) => {
+    const params = new URLSearchParams({
+      q: query,
+      limit: String(limit),
+      output: 'jsonp',
+      callback: callbackName,
+    });
+    return `https://api.deezer.com/search?${params.toString()}`;
+  });
+  const items = Array.isArray(data?.data) ? data.data : [];
+  return mapDeezerItems(items);
+}
+
+/**
+ * Search iTunes mainstream catalog with mobile-safe 3-tier strategy:
+ * 1. Direct CORS fetch (itunes.apple.com returns Access-Control-Allow-Origin: *,
+ *    avoiding mobile Chrome/ORB/content-blocker issues with Content-Disposition: attachment JSONP).
+ * 2. iTunes JSONP fallback (for proxies that strip CORS headers).
+ * 3. Deezer JSONP fallback (when iTunes is rate-limited or unreachable on mobile carrier networks).
+ */
+export async function searchItunes(query: string, limit = 25): Promise<Track[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const errors: string[] = [];
+
+  try {
+    return await fetchItunesDirect(trimmed, limit);
+  } catch (err) {
+    errors.push(`直连: ${(err as Error).message || '失败'}`);
+  }
+
+  try {
+    return await fetchItunesJsonp(trimmed, limit);
+  } catch (err) {
+    errors.push(`JSONP: ${(err as Error).message || '失败'}`);
+  }
+
+  try {
+    const fallback = await fetchDeezerFallback(trimmed, limit);
+    if (fallback.length > 0) return fallback;
+  } catch (err) {
+    errors.push(`备用源: ${(err as Error).message || '失败'}`);
+  }
+
+  throw new Error(
+    `无法连接到 iTunes 曲库（${errors[0] || '网络受限'}）。请检查网络或切换 Audius 曲库`,
+  );
 }
 
 function measureAudioDuration(blob: Blob): Promise<number> {

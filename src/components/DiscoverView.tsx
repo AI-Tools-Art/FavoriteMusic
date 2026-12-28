@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Disc3,
   Loader2,
   Play,
   Radio,
+  RefreshCw,
   Search,
   Sparkles,
   WifiOff,
@@ -38,16 +39,21 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const searchReqIdRef = useRef(0);
 
   const runSearch = useCallback(
     async (term: string, targetProvider: SearchProvider) => {
+      const reqId = ++searchReqIdRef.current;
+
       if (targetProvider === 'local') {
+        setIsLoading(false);
         setError(null);
         setHasSearched(Boolean(term.trim()));
         return;
       }
 
       if (!navigator.onLine) {
+        setIsLoading(false);
         setError('当前处于离线状态，请切换到「本地曲库」或「离线缓存」播放已保存的音乐');
         return;
       }
@@ -60,18 +66,23 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           const data = term.trim()
             ? await searchAudius(term, 25)
             : await fetchAudiusTrending(24);
+          if (reqId !== searchReqIdRef.current) return;
           setResults(data);
           setHasSearched(Boolean(term.trim()));
         } else {
           const q = term.trim() || '周杰伦';
           const data = await searchItunes(q, 25);
+          if (reqId !== searchReqIdRef.current) return;
           setResults(data);
           setHasSearched(true);
         }
       } catch (err) {
+        if (reqId !== searchReqIdRef.current) return;
         setError((err as Error).message || '搜索失败，请稍后重试');
       } finally {
-        setIsLoading(false);
+        if (reqId === searchReqIdRef.current) {
+          setIsLoading(false);
+        }
       }
     },
     [],
@@ -273,7 +284,31 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
         )}
       </div>
 
-      {error && <div className="full-error-banner">{error}</div>}
+      {error && (
+        <div
+          className="full-error-banner"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            textAlign: 'left',
+          }}
+        >
+          <span>{error}</span>
+          {provider !== 'local' && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ height: 32, padding: '0 10px', flexShrink: 0 }}
+              onClick={() => void runSearch(query, provider)}
+            >
+              <RefreshCw size={13} />
+              重试
+            </button>
+          )}
+        </div>
+      )}
 
       {isLoading ? (
         <div className="empty-state">
