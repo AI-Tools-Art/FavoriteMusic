@@ -9,6 +9,8 @@ import React, {
 } from 'react';
 import type {
   DownloadProgress,
+  FavoriteFolder,
+  FavoriteFolderId,
   PlayMode,
   StorageStats,
   Track,
@@ -17,13 +19,26 @@ import {
   clearOnlineAudioCache,
   deleteAudioBlob,
   deleteTrackRecord,
+  getAllFavoriteFolders,
   getAllTracks,
   getArtworkBlob,
   getAudioBlob,
   getStorageStats,
   requestPersistentStorage,
+  saveFavoriteFolders,
   upsertTrack,
 } from '../services/db';
+import {
+  assignTrackToFolder,
+  createDefaultFavoriteFolders,
+  DEFAULT_FAVORITE_FOLDER_ID,
+  getFolderTracks,
+  getTrackFolderId,
+  normalizeFavoriteFolders,
+  removeTrackFromFolders,
+  renameFavoriteFolder,
+  reorderTrackInFolder,
+} from '../services/favoriteFolders';
 import {
   cancelTrackDownload,
   downloadTrackToCache,
@@ -52,6 +67,25 @@ interface MusicContextValue {
   libraryTracks: Track[];
   repoTracks: Track[];
   favoriteTracks: Track[];
+  favoriteFolders: FavoriteFolder[];
+  favoriteFolderTracksMap: Record<FavoriteFolderId, Track[]>;
+  getTrackFolder: (trackId: string) => FavoriteFolder | null;
+  favoritePickerTrack: Track | null;
+  openFavoritePicker: (track: Track) => void;
+  closeFavoritePicker: () => void;
+  saveFavoriteToFolder: (track: Track, folderId: FavoriteFolderId) => Promise<void>;
+  removeFavorite: (track: Track) => Promise<void>;
+  renameFolder: (folderId: FavoriteFolderId, newName: string) => Promise<void>;
+  reorderFolderTracks: (
+    folderId: FavoriteFolderId,
+    fromIndex: number,
+    toIndex: number,
+  ) => Promise<void>;
+  playFolderTracks: (
+    folderId: FavoriteFolderId,
+    mode: 'sequential' | 'shuffle',
+    customTracks?: Track[],
+  ) => Promise<void>;
   cachedTracks: Track[];
   storageStats: StorageStats;
   isLibraryLoaded: boolean;
@@ -59,7 +93,7 @@ interface MusicContextValue {
   toggleFavorite: (track: Track) => Promise<void>;
   downloadTrack: (track: Track) => Promise<boolean>;
   cancelDownload: (trackId: string) => void;
-  downloadAllFavorites: () => Promise<void>;
+  downloadAllFavorites: (subset?: Track[]) => Promise<void>;
   downloadAllRepoTracks: () => Promise<void>;
   removeCachedAudio: (trackId: string) => Promise<void>;
   deleteTrackCompletely: (trackId: string) => Promise<void>;
@@ -102,7 +136,7 @@ interface MusicContextValue {
   prevTrack: () => Promise<void>;
   seekTo: (seconds: number) => void;
   setVolume: (vol: number) => void;
-  setPlayMode: (mode: PlayMode) => void;
+  setPlayMode: (mode: PlayMode, silent?: boolean) => void;
   cycleMode: () => void;
   closePlayer: () => void;
 
@@ -147,6 +181,10 @@ function readInitialVolume(): number {
 
 export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [libraryMap, setLibraryMap] = useState<Map<string, Track>>(new Map());
+  const [favoriteFolders, setFavoriteFolders] = useState<FavoriteFolder[]>(
+    createDefaultFavoriteFolders,
+  );
+  const [favoritePickerTrack, setFavoritePickerTrack] = useState<Track | null>(null);
   const [rawRepoTracks, setRawRepoTracks] = useState<Track[]>([]);
   const [isLibraryLoaded, setIsLibraryLoaded] = useState(false);
   const [storageStats, setStorageStats] = useState<StorageStats>({
@@ -206,13 +244,40 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setStorageStats(stats);
   }, []);
 
+  const favoriteFoldersRef = useRef<FavoriteFolder[]>(favoriteFolders);
+  favoriteFoldersRef.current = favoriteFolders;
+
   const refreshLibrary = useCallback(async () => {
-    const all = await getAllTracks();
+    const [all, storedFolders] = await Promise.all([
+      getAllTracks(),
+      getAllFavoriteFolders(),
+    ]);
     const map = new Map<string, Track>();
     for (const track of all) {
       map.set(track.id, track);
     }
+
+    const favTracks = all.filter((t) => t.isFavorite);
+    const normalizedFolders = normalizeFavoriteFolders(storedFolders, favTracks);
+
+    const storedById = new Map(storedFolders.map((f) => [f.id, f]));
+    const foldersChanged =
+      storedFolders.length !== normalizedFolders.length ||
+      normalizedFolders.some((f) => {
+        const prev = storedById.get(f.id);
+        if (!prev || prev.name !== f.name || prev.trackIds.length !== f.trackIds.length) {
+          return true;
+        }
+        return prev.trackIds.some((id, idx) => id !== f.trackIds[idx]);
+      });
+
+    if (foldersChanged) {
+      await saveFavoriteFolders(normalizedFolders);
+    }
+
     setLibraryMap(map);
+    setFavoriteFolders(normalizedFolders);
+    favoriteFoldersRef.current = normalizedFolders;
     setQueue((prev) =>
       prev.map((qTrack) => {
         const latest = map.get(qTrack.id);
@@ -745,10 +810,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const setPlayMode = useCallback(
-    (mode: PlayMode) => {
+    (mode: PlayMode, silent = false) => {
       setPlayModeState(mode);
       playModeRef.current = mode;
-      pushToast(`已切换为：${PLAY_MODE_LABELS[mode].label}`, 'info');
+      if (!silent) {
+        pushToast(`已切换为：${PLAY_MODE_LABELS[mode].label}`, 'info');
+      }
     },
     [pushToast],
   );
@@ -820,24 +887,62 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [libraryMap],
   );
 
-  const toggleFavorite = useCallback(
+  const openFavoritePicker = useCallback(
+    (track: Track) => {
+      const synced = libraryMap.get(track.id) ?? track;
+      setFavoritePickerTrack(synced);
+    },
+    [libraryMap],
+  );
+
+  const closeFavoritePicker = useCallback(() => {
+    setFavoritePickerTrack(null);
+  }, []);
+
+  const saveFavoriteToFolder = useCallback(
+    async (track: Track, folderId: FavoriteFolderId) => {
+      const existing = libraryMap.get(track.id);
+      const wasFavorite = Boolean(existing?.isFavorite ?? track.isFavorite);
+      const prevFolderId = getTrackFolderId(favoriteFoldersRef.current, track.id);
+
+      const updated: Track = {
+        ...(existing ?? track),
+        ...track,
+        isFavorite: true,
+        favoriteAddedAt: existing?.favoriteAddedAt ?? Date.now(),
+        isCached: existing?.isCached ?? track.isCached,
+        cachedAt: existing?.cachedAt ?? track.cachedAt,
+        cachedSize: existing?.cachedSize ?? track.cachedSize,
+      };
+      await upsertTrack(updated);
+
+      const nextFolders = assignTrackToFolder(
+        favoriteFoldersRef.current,
+        updated.id,
+        folderId,
+      );
+      await saveFavoriteFolders(nextFolders);
+      setFavoriteFolders(nextFolders);
+      favoriteFoldersRef.current = nextFolders;
+
+      const folderName =
+        nextFolders.find((f) => f.id === folderId)?.name ?? '心动';
+      if (wasFavorite && prevFolderId && prevFolderId !== folderId) {
+        pushToast(`已将《${updated.title}》移动至「${folderName}」`, 'success');
+      } else {
+        pushToast(`已收藏《${updated.title}》到「${folderName}」`, 'success');
+      }
+
+      setFavoritePickerTrack(null);
+      await refreshLibrary();
+    },
+    [libraryMap, pushToast, refreshLibrary],
+  );
+
+  const removeFavorite = useCallback(
     async (track: Track) => {
       const existing = libraryMap.get(track.id);
-      const nextFav = !(existing?.isFavorite ?? track.isFavorite);
-
-      if (nextFav) {
-        const updated: Track = {
-          ...(existing ?? track),
-          ...track,
-          isFavorite: true,
-          favoriteAddedAt: Date.now(),
-          isCached: existing?.isCached ?? track.isCached,
-          cachedAt: existing?.cachedAt ?? track.cachedAt,
-          cachedSize: existing?.cachedSize ?? track.cachedSize,
-        };
-        await upsertTrack(updated);
-        pushToast(`已收藏《${updated.title}》到最爱`, 'success');
-      } else if (existing) {
+      if (existing) {
         if (existing.isCached) {
           await upsertTrack({
             ...existing,
@@ -847,12 +952,89 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } else {
           await deleteTrackRecord(existing.id);
         }
-        pushToast(`已从最爱移除《${existing.title}》`, 'info');
       }
 
+      const nextFolders = removeTrackFromFolders(
+        favoriteFoldersRef.current,
+        track.id,
+      );
+      await saveFavoriteFolders(nextFolders);
+      setFavoriteFolders(nextFolders);
+      favoriteFoldersRef.current = nextFolders;
+
+      pushToast(`已从最爱移除《${track.title}》`, 'info');
+      setFavoritePickerTrack(null);
       await refreshLibrary();
     },
     [libraryMap, pushToast, refreshLibrary],
+  );
+
+  const toggleFavorite = useCallback(
+    async (track: Track) => {
+      openFavoritePicker(track);
+    },
+    [openFavoritePicker],
+  );
+
+  const renameFolder = useCallback(
+    async (folderId: FavoriteFolderId, newName: string) => {
+      const nextFolders = renameFavoriteFolder(
+        favoriteFoldersRef.current,
+        folderId,
+        newName,
+      );
+      await saveFavoriteFolders(nextFolders);
+      setFavoriteFolders(nextFolders);
+      favoriteFoldersRef.current = nextFolders;
+      const updatedName =
+        nextFolders.find((f) => f.id === folderId)?.name ?? newName;
+      pushToast(`目录名称已更新为「${updatedName}」`, 'success');
+    },
+    [pushToast],
+  );
+
+  const reorderFolderTracks = useCallback(
+    async (folderId: FavoriteFolderId, fromIndex: number, toIndex: number) => {
+      const nextFolders = reorderTrackInFolder(
+        favoriteFoldersRef.current,
+        folderId,
+        fromIndex,
+        toIndex,
+      );
+      await saveFavoriteFolders(nextFolders);
+      setFavoriteFolders(nextFolders);
+      favoriteFoldersRef.current = nextFolders;
+
+      // If the active playback queue matches this folder's tracks, keep queue order in sync
+      const updatedFolder = nextFolders.find((f) => f.id === folderId);
+      const curQueue = queueRef.current;
+      if (
+        updatedFolder &&
+        curQueue.length > 0 &&
+        curQueue.length === updatedFolder.trackIds.length
+      ) {
+        const idSet = new Set(updatedFolder.trackIds);
+        if (curQueue.every((t) => idSet.has(t.id))) {
+          const queueById = new Map(curQueue.map((t) => [t.id, t]));
+          const activeTrackId = curQueue[currentIndexRef.current]?.id;
+          const reorderedQueue = updatedFolder.trackIds
+            .map((id) => queueById.get(id))
+            .filter((t): t is Track => Boolean(t));
+          if (reorderedQueue.length === curQueue.length) {
+            setQueue(reorderedQueue);
+            queueRef.current = reorderedQueue;
+            if (activeTrackId) {
+              const nextIdx = reorderedQueue.findIndex((t) => t.id === activeTrackId);
+              if (nextIdx !== -1) {
+                setCurrentIndex(nextIdx);
+                currentIndexRef.current = nextIdx;
+              }
+            }
+          }
+        }
+      }
+    },
+    [],
   );
 
   const downloadTrack = useCallback(
@@ -902,6 +1084,52 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return next;
     });
   }, []);
+
+  const favoriteFolderTracksMap = useMemo(() => {
+    const result = {} as Record<FavoriteFolderId, Track[]>;
+    for (const folder of favoriteFolders) {
+      result[folder.id] = getFolderTracks(folder, libraryMap);
+    }
+    return result;
+  }, [favoriteFolders, libraryMap]);
+
+  const getTrackFolder = useCallback(
+    (trackId: string): FavoriteFolder | null => {
+      const folderId = getTrackFolderId(favoriteFolders, trackId);
+      if (!folderId) return null;
+      return favoriteFolders.find((f) => f.id === folderId) ?? null;
+    },
+    [favoriteFolders],
+  );
+
+  const playFolderTracks = useCallback(
+    async (
+      folderId: FavoriteFolderId,
+      mode: 'sequential' | 'shuffle',
+      customTracks?: Track[],
+    ) => {
+      const list = customTracks ?? favoriteFolderTracksMap[folderId] ?? [];
+      if (list.length === 0) return;
+
+      const folderName =
+        favoriteFoldersRef.current.find((f) => f.id === folderId)?.name ?? '最爱';
+      setPlayMode(mode, true);
+
+      const startIdx =
+        mode === 'shuffle' && list.length > 1
+          ? Math.floor(Math.random() * list.length)
+          : 0;
+
+      pushToast(
+        mode === 'shuffle'
+          ? `正在随机播放「${folderName}」(${list.length} 首)`
+          : `正在顺序播放「${folderName}」(${list.length} 首)`,
+        'info',
+      );
+      await playTrack(list[startIdx], list);
+    },
+    [favoriteFolderTracksMap, playTrack, pushToast, setPlayMode],
+  );
 
   const favoriteTracks = useMemo(
     () =>
@@ -990,42 +1218,46 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
   }, [repoTracks, downloadTrack, pushToast]);
 
-  const downloadAllFavorites = useCallback(async () => {
-    const targets = favoriteTracks.filter((t) => !t.isCached && Boolean(t.streamUrl));
-    if (targets.length === 0) {
-      pushToast('所有最爱歌曲都已完成离线缓存', 'info');
-      return;
-    }
-    if (!navigator.onLine) {
-      pushToast('当前离线，联网后即可一键缓存最爱歌单', 'error');
-      return;
-    }
-
-    setIsBatchDownloading(true);
-    let okCount = 0;
-    let failCount = 0;
-
-    // Run with concurrency 2 for mobile stability
-    const pool = [...targets];
-    const worker = async () => {
-      while (pool.length > 0) {
-        const item = pool.shift();
-        if (!item) break;
-        const ok = await downloadTrack(item);
-        if (ok) okCount += 1;
-        else failCount += 1;
+  const downloadAllFavorites = useCallback(
+    async (subset?: Track[]) => {
+      const sourceList = subset ?? favoriteTracks;
+      const targets = sourceList.filter((t) => !t.isCached && Boolean(t.streamUrl));
+      if (targets.length === 0) {
+        pushToast('当前歌曲均已完成离线缓存', 'info');
+        return;
       }
-    };
+      if (!navigator.onLine) {
+        pushToast('当前离线，联网后即可一键缓存歌单', 'error');
+        return;
+      }
 
-    await Promise.all([worker(), worker()]);
-    setIsBatchDownloading(false);
-    pushToast(
-      failCount === 0
-        ? `全部 ${okCount} 首最爱曲目已完成离线缓存`
-        : `已缓存 ${okCount} 首，${failCount} 首因音源限制失败`,
-      failCount === 0 ? 'success' : 'info',
-    );
-  }, [favoriteTracks, downloadTrack, pushToast]);
+      setIsBatchDownloading(true);
+      let okCount = 0;
+      let failCount = 0;
+
+      // Run with concurrency 2 for mobile stability
+      const pool = [...targets];
+      const worker = async () => {
+        while (pool.length > 0) {
+          const item = pool.shift();
+          if (!item) break;
+          const ok = await downloadTrack(item);
+          if (ok) okCount += 1;
+          else failCount += 1;
+        }
+      };
+
+      await Promise.all([worker(), worker()]);
+      setIsBatchDownloading(false);
+      pushToast(
+        failCount === 0
+          ? `全部 ${okCount} 首曲目已完成离线缓存`
+          : `已缓存 ${okCount} 首，${failCount} 首因音源限制失败`,
+        failCount === 0 ? 'success' : 'info',
+      );
+    },
+    [favoriteTracks, downloadTrack, pushToast],
+  );
 
   const removeCachedAudio = useCallback(
     async (trackId: string) => {
@@ -1056,6 +1288,17 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const importFiles = useCallback(
     async (files: FileList | File[], addToFavorites = true) => {
       const imported = await importLocalAudioFiles(files, addToFavorites);
+      if (addToFavorites && imported.length > 0) {
+        let nextFolders = favoriteFoldersRef.current;
+        for (const item of imported) {
+          nextFolders = assignTrackToFolder(
+            nextFolders,
+            item.id,
+            DEFAULT_FAVORITE_FOLDER_ID,
+          );
+        }
+        await saveFavoriteFolders(nextFolders);
+      }
       await requestPersistentStorage();
       await refreshLibrary();
       if (imported.length > 0) {
@@ -1076,6 +1319,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       autoCache?: boolean;
     }) => {
       const track = await createDirectUrlTrack(input);
+      if (track.isFavorite) {
+        const nextFolders = assignTrackToFolder(
+          favoriteFoldersRef.current,
+          track.id,
+          DEFAULT_FAVORITE_FOLDER_ID,
+        );
+        await saveFavoriteFolders(nextFolders);
+      }
       await refreshLibrary();
       pushToast(`已添加音频直链《${track.title}》`, 'success');
       if (input.autoCache) {
@@ -1102,6 +1353,17 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     libraryTracks,
     repoTracks,
     favoriteTracks,
+    favoriteFolders,
+    favoriteFolderTracksMap,
+    getTrackFolder,
+    favoritePickerTrack,
+    openFavoritePicker,
+    closeFavoritePicker,
+    saveFavoriteToFolder,
+    removeFavorite,
+    renameFolder,
+    reorderFolderTracks,
+    playFolderTracks,
     cachedTracks,
     storageStats,
     isLibraryLoaded,

@@ -47,7 +47,7 @@ export const FullPlayerModal: React.FC = () => {
     setVolume,
     setPlayMode,
     cycleMode,
-    toggleFavorite,
+    openFavoritePicker,
     downloadTrack,
     cancelDownload,
   } = useMusic();
@@ -126,8 +126,8 @@ export const FullPlayerModal: React.FC = () => {
             <button
               type="button"
               className={`icon-btn ${currentTrack.isFavorite ? 'fav-active' : ''}`}
-              aria-label={currentTrack.isFavorite ? '取消收藏' : '加入最爱'}
-              onClick={() => void toggleFavorite(currentTrack)}
+              aria-label={currentTrack.isFavorite ? '调整收藏目录或取消收藏' : '加入最爱'}
+              onClick={() => openFavoritePicker(currentTrack)}
             >
               <Heart
                 size={22}

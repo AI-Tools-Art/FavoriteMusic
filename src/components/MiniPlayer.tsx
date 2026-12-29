@@ -24,7 +24,7 @@ export const MiniPlayer: React.FC = () => {
     playMode,
     togglePlayPause,
     nextTrack,
-    toggleFavorite,
+    openFavoritePicker,
     cycleMode,
     closePlayer,
     setFullPlayerOpen,
@@ -79,9 +79,9 @@ export const MiniPlayer: React.FC = () => {
           <button
             type="button"
             className={`icon-btn ${currentTrack.isFavorite ? 'fav-active' : ''}`}
-            title={currentTrack.isFavorite ? '取消收藏' : '加入最爱'}
-            aria-label={currentTrack.isFavorite ? '取消收藏' : '加入最爱'}
-            onClick={() => void toggleFavorite(currentTrack)}
+            title={currentTrack.isFavorite ? '调整收藏目录 / 取消收藏' : '加入最爱'}
+            aria-label={currentTrack.isFavorite ? '调整收藏目录或取消收藏' : '加入最爱'}
+            onClick={() => openFavoritePicker(currentTrack)}
           >
             <Heart
               size={18}

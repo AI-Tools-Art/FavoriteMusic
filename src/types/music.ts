@@ -57,3 +57,11 @@ export interface StorageStats {
 export type ActiveTab = 'discover' | 'favorites' | 'offline' | 'library';
 
 export type SearchProvider = 'local' | 'audius' | 'jamendo' | 'itunes';
+
+export type FavoriteFolderId = 'heartbeat' | 'nostalgia' | 'flow' | 'parenting';
+
+export interface FavoriteFolder {
+  id: FavoriteFolderId;
+  name: string;
+  trackIds: string[];
+}

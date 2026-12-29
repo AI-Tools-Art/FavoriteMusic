@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   ArtworkBlobRecord,
   AudioBlobRecord,
+  FavoriteFolder,
   StorageStats,
   Track,
 } from '../types/music';
@@ -23,10 +24,14 @@ interface FavoriteMusicDB extends DBSchema {
     key: string;
     value: ArtworkBlobRecord;
   };
+  favoriteFolders: {
+    key: string;
+    value: FavoriteFolder;
+  };
 }
 
 const DB_NAME = 'favorite-music-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<FavoriteMusicDB>> | null = null;
 
@@ -44,6 +49,9 @@ function getDB(): Promise<IDBPDatabase<FavoriteMusicDB>> {
         }
         if (!db.objectStoreNames.contains('artworkBlobs')) {
           db.createObjectStore('artworkBlobs', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('favoriteFolders')) {
+          db.createObjectStore('favoriteFolders', { keyPath: 'id' });
         }
       },
     });
@@ -188,6 +196,21 @@ export async function requestPersistentStorage(): Promise<boolean> {
     // Ignore storage persistence errors on unsupported browsers
   }
   return false;
+}
+
+export async function getAllFavoriteFolders(): Promise<FavoriteFolder[]> {
+  const db = await getDB();
+  return db.getAll('favoriteFolders');
+}
+
+export async function saveFavoriteFolders(folders: FavoriteFolder[]): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction('favoriteFolders', 'readwrite');
+  const store = tx.objectStore('favoriteFolders');
+  await Promise.all([
+    ...folders.map((folder) => store.put(folder)),
+    tx.done,
+  ]);
 }
 
 export async function getStorageStats(): Promise<StorageStats> {

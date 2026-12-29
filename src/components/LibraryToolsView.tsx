@@ -16,7 +16,8 @@ interface LibraryToolsViewProps {
 }
 
 export const LibraryToolsView: React.FC<LibraryToolsViewProps> = ({ pwa }) => {
-  const { importFiles, addDirectUrl, pushToast } = useMusic();
+  const { importFiles, addDirectUrl, pushToast, favoriteFolders } = useMusic();
+  const defaultFolderName = favoriteFolders[0]?.name ?? '心动';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
@@ -218,7 +219,7 @@ export const LibraryToolsView: React.FC<LibraryToolsViewProps> = ({ pwa }) => {
             checked={favOnImport}
             onChange={(e) => setFavOnImport(e.target.checked)}
           />
-          导入后自动加入「我最喜欢的音乐」
+          导入后自动加入「我的最爱 · {defaultFolderName}」
         </label>
       </section>
 

@@ -17,6 +17,7 @@ interface TrackRowProps {
   playlist: Track[];
   showDeleteCache?: boolean;
   onRemoveCache?: () => void;
+  showFolderBadge?: boolean;
 }
 
 const SOURCE_LABEL: Record<Track['source'], string> = {
@@ -33,13 +34,15 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   playlist,
   showDeleteCache = false,
   onRemoveCache,
+  showFolderBadge = true,
 }) => {
   const {
     currentTrack,
     isPlaying,
     downloads,
     playTrack,
-    toggleFavorite,
+    openFavoritePicker,
+    getTrackFolder,
     downloadTrack,
     cancelDownload,
     addToQueue,
@@ -47,6 +50,8 @@ export const TrackRow: React.FC<TrackRowProps> = ({
 
   const isActive = currentTrack?.id === track.id;
   const dl = downloads[track.id];
+  const favFolder =
+    showFolderBadge && track.isFavorite ? getTrackFolder(track.id) : null;
 
   return (
     <div className={`track-row ${isActive ? 'active' : ''}`}>
@@ -71,6 +76,12 @@ export const TrackRow: React.FC<TrackRowProps> = ({
             )}
           </div>
           <div className="track-badges">
+            {favFolder && (
+              <span className="badge badge-fav-folder">
+                <Heart size={9} fill="currentColor" />
+                {favFolder.name}
+              </span>
+            )}
             {track.isCached && (
               <span className="badge badge-offline">
                 <CheckCircle2 size={10} />
@@ -92,9 +103,9 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         <button
           type="button"
           className={`icon-btn ${track.isFavorite ? 'fav-active' : ''}`}
-          aria-label={track.isFavorite ? '取消收藏' : '加入最爱'}
-          title={track.isFavorite ? '取消收藏' : '加入最爱'}
-          onClick={() => void toggleFavorite(track)}
+          aria-label={track.isFavorite ? '调整收藏目录或取消收藏' : '加入最爱'}
+          title={track.isFavorite ? '调整收藏目录 / 取消收藏' : '加入最爱'}
+          onClick={() => openFavoritePicker(track)}
         >
           <Heart size={18} fill={track.isFavorite ? 'currentColor' : 'none'} />
         </button>

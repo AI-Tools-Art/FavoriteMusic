@@ -20,6 +20,7 @@ import { LibraryToolsView } from './components/LibraryToolsView';
 import { MiniPlayer } from './components/MiniPlayer';
 import { FullPlayerModal } from './components/FullPlayerModal';
 import { QueueSheet } from './components/QueueSheet';
+import { FavoriteFolderModal } from './components/FavoriteFolderModal';
 import { ToastContainer } from './components/ToastContainer';
 
 const AppShell: React.FC = () => {
@@ -272,6 +273,7 @@ const AppShell: React.FC = () => {
       <MiniPlayer />
       <FullPlayerModal />
       <QueueSheet />
+      <FavoriteFolderModal />
       <ToastContainer />
 
       {/* Mobile Bottom Navigation */}
