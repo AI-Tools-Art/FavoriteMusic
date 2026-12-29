@@ -12,7 +12,10 @@
     "file": "a_hisa - 舞い上がる因果交流.m4a",
     "title": "舞い上がる因果交流",
     "artist": "a_hisa",
-    "duration": 228
+    "duration": 228,
+    "artwork": "a_hisa - 舞い上がる因果交流.jpg",
+    "album": "Colors 3",
+    "genre": "Instrumental"
   },
   {
     "file": "Ahrix - Nova.m4a",
@@ -62,7 +65,8 @@
     "artist": "CAG (喜剧之王 BGM)",
     "album": "喜剧之王",
     "duration": 162,
-    "genre": "Soundtrack"
+    "genre": "Soundtrack",
+    "artwork": "CAG (喜剧之王 BGM) - Here We Are Again.jpg"
   },
   {
     "file": "Clinton Ngan - Spring Drops.m4a",
@@ -94,7 +98,8 @@
     "artist": "Foxtail-Grass Studio",
     "album": "東方萃夢想",
     "duration": 256,
-    "genre": "Instrumental"
+    "genre": "Instrumental",
+    "artwork": "Foxtail-Grass Studio - 雲流れ.jpg"
   },
   {
     "file": "Frédéric Chopin - Three Preludes.m4a",
@@ -113,7 +118,10 @@
     "file": "Immediate Music - Tales of the Electric Romeo.m4a",
     "title": "Tales of the Electric Romeo",
     "artist": "Immediate Music",
-    "duration": 242
+    "duration": 242,
+    "artwork": "Immediate Music - Tales of the Electric Romeo.jpg",
+    "album": "Triumph",
+    "genre": "Classical Crossover"
   },
   {
     "file": "Isaac Shepard - Felicity.m4a",
@@ -166,7 +174,8 @@
     "artist": "Ludwig van Beethoven",
     "album": "Cello Sonatas, Op. 5",
     "duration": 1174,
-    "genre": "Classical"
+    "genre": "Classical",
+    "artwork": "Ludwig van Beethoven - Sonata for Cello and Piano No. 2 in G Minor, Op. 5 No. 2.jpg"
   },
   {
     "file": "MAKSIM - Croatian Rhapsody.m4a",
@@ -228,7 +237,8 @@
     "artist": "PSY",
     "album": "PSY 6 (Six Rules), Pt. 1",
     "duration": 252,
-    "genre": "K-Pop"
+    "genre": "K-Pop",
+    "artwork": "PSY - Gangnam Style.jpg"
   },
   {
     "file": "PSY - Gentleman.m4a",
@@ -236,20 +246,26 @@
     "artist": "PSY",
     "album": "Gentleman - Single",
     "duration": 233,
-    "genre": "K-Pop"
+    "genre": "K-Pop",
+    "artwork": "PSY - Gentleman.jpg"
   },
   {
     "file": "Rainy Day - Destiny (Piano Version).m4a",
     "title": "Destiny (Piano Version)",
     "artist": "Rainy Day",
-    "duration": 256
+    "duration": 256,
+    "artwork": "Rainy Day - Destiny (Piano Version).jpg",
+    "album": "Destiny (Piano Version) - Single",
+    "genre": "Singer/Songwriter"
   },
   {
     "file": "The Chainsmokers & Coldplay - Something Just Like This (钢琴版).m4a",
     "title": "Something Just Like This (钢琴版)",
     "artist": "The Chainsmokers & Coldplay",
     "duration": 61,
-    "genre": "Dance"
+    "genre": "Dance",
+    "artwork": "The Chainsmokers & Coldplay - Something Just Like This (钢琴版).jpg",
+    "album": "Something Just Like This (Remixes)"
   },
   {
     "file": "The Pancakes - 日落.入夜.m4a",
@@ -408,7 +424,9 @@
     "title": "小城谣",
     "artist": "翘课迟到×泥鳅",
     "duration": 254,
-    "genre": "Mandopop"
+    "genre": "Mandopop",
+    "artwork": "翘课迟到×泥鳅 - 小城谣.jpg",
+    "album": "海棠未眠"
   },
   {
     "file": "赵海洋 - 时间煮雨 (钢琴演奏).m4a",
@@ -423,13 +441,19 @@
     "file": "赵海洋 - 童话 (夜色钢琴曲).m4a",
     "title": "童话 (夜色钢琴曲)",
     "artist": "赵海洋",
-    "duration": 258
+    "duration": 258,
+    "artwork": "赵海洋 - 童话 (夜色钢琴曲).jpg",
+    "album": "光良《回憶裡的瘋狂》巡迴演唱會 Live",
+    "genre": "華語流行樂"
   },
   {
     "file": "逃跑计划 - 夜空中最亮的星.m4a",
     "title": "夜空中最亮的星",
     "artist": "逃跑计划",
-    "duration": 275
+    "duration": 275,
+    "artwork": "逃跑计划 - 夜空中最亮的星.jpg",
+    "album": "世界",
+    "genre": "流行樂/搖滾"
   },
   {
     "file": "鄧超 - 無敵.m4a",
