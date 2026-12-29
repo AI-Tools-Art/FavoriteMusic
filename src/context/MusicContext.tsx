@@ -54,7 +54,23 @@ import {
   getPrevTrackIndex,
   PLAY_MODE_LABELS,
 } from '../services/playbackLogic';
+import {
+  computeResumeTime,
+  ensurePlaybackAudioSession,
+  evaluatePlaybackStall,
+  getAudioSession,
+  playAudioWithTimeout,
+  shouldHardReloadOnResume,
+  waitForAudioReadyForSeek,
+} from '../services/audioRecovery';
 import { invalidateArtworkCache } from '../hooks/useTrackArtwork';
+
+interface LoadTrackOptions {
+  startTime?: number;
+  hardReset?: boolean;
+  replaceElement?: boolean;
+  silentAutoplayFail?: boolean;
+}
 
 export interface ToastMessage {
   id: string;
@@ -213,16 +229,35 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const detachAudioRef = useRef<(() => void) | null>(null);
   const activeObjectUrlRef = useRef<string | null>(null);
   const activeMediaArtUrlRef = useRef<string | null>(null);
   const queueRef = useRef<Track[]>(queue);
   const currentIndexRef = useRef<number>(currentIndex);
+  const currentTrackRef = useRef<Track | null>(null);
   const playModeRef = useRef<PlayMode>(playMode);
+  const volumeRef = useRef<number>(volume);
   const loadRequestIdRef = useRef<number>(0);
+
+  // iOS / WebKit interruption & zombie-pipeline recovery state
+  const isLoadInFlightRef = useRef<boolean>(false);
+  const isInternalResetRef = useRef<boolean>(false);
+  const isPlayingFromCacheRef = useRef<boolean>(false);
+  const needsHardReloadRef = useRef<boolean>(false);
+  const recoveryAttemptsRef = useRef<number>(0);
+  const lastKnownTimeRef = useRef<number>(0);
+  const lastObservedTimeRef = useRef<number>(0);
+  const lastProgressAtRef = useRef<number>(Date.now());
+  const hiddenAtRef = useRef<number | null>(null);
+  const lastBackgroundDurationRef = useRef<number>(0);
+  const loadAndPlayTrackRef = useRef<
+    (track: Track, autoPlay?: boolean, options?: LoadTrackOptions) => Promise<void>
+  >(async () => {});
 
   queueRef.current = queue;
   currentIndexRef.current = currentIndex;
   playModeRef.current = playMode;
+  volumeRef.current = volume;
 
   const pushToast = useCallback(
     (text: string, tone: ToastMessage['tone'] = 'info') => {
@@ -358,6 +393,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const t = queue[currentIndex];
     return libraryMap.get(t.id) ?? t;
   }, [queue, currentIndex, libraryMap]);
+  currentTrackRef.current = currentTrack;
 
   // Sync audio.loop for reliable background/lock-screen single-track loop
   useEffect(() => {
@@ -408,38 +444,273 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
-  const loadAndPlayTrack = useCallback(
-    async (track: Track, autoPlay = true) => {
-      const audio = audioRef.current;
-      if (!audio) return;
+  const createAndAttachAudio = useCallback((): HTMLAudioElement => {
+    // Cleanly detach and dispose any previous audio element so stale events cannot fire
+    if (detachAudioRef.current) {
+      detachAudioRef.current();
+      detachAudioRef.current = null;
+    }
 
-      const reqId = ++loadRequestIdRef.current;
-      setIsLoadingAudio(true);
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.volume = volumeRef.current;
+    audio.loop = playModeRef.current === 'repeat-one';
+    audioRef.current = audio;
+
+    const handleTimeUpdate = () => {
+      const nowTime = audio.currentTime || 0;
+      setCurrentTime(nowTime);
+      if (nowTime > 0.05) {
+        lastKnownTimeRef.current = nowTime;
+      }
+      if (Math.abs(nowTime - lastObservedTimeRef.current) >= 0.05) {
+        lastObservedTimeRef.current = nowTime;
+        lastProgressAtRef.current = Date.now();
+        recoveryAttemptsRef.current = 0;
+        needsHardReloadRef.current = false;
+        setIsLoadingAudio(false);
+      }
+      if ('mediaSession' in navigator && Number.isFinite(audio.duration) && audio.duration > 0) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: audio.duration,
+            playbackRate: audio.playbackRate || 1,
+            position: Math.min(nowTime, audio.duration),
+          });
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const handleLoadedMetadata = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(audio.duration);
+      }
+      setIsLoadingAudio(false);
+    };
+
+    const handleCanPlay = () => {
+      setIsLoadingAudio(false);
+    };
+
+    const handlePlaying = () => {
+      setIsPlaying(true);
+      setIsLoadingAudio(false);
       setPlaybackError(null);
-      setCurrentTime(0);
-      setDuration(track.duration || 0);
+      lastObservedTimeRef.current = audio.currentTime || 0;
+      lastProgressAtRef.current = Date.now();
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
+    };
 
-      // Revoke previous object URL cleanly
-      if (activeObjectUrlRef.current) {
-        URL.revokeObjectURL(activeObjectUrlRef.current);
-        activeObjectUrlRef.current = null;
+    const handlePlay = () => {
+      if (isInternalResetRef.current) return;
+      setIsPlaying(true);
+      lastObservedTimeRef.current = audio.currentTime || 0;
+      lastProgressAtRef.current = Date.now();
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
+    };
+
+    const handlePause = () => {
+      if (isInternalResetRef.current) return;
+      setIsPlaying(false);
+      setIsLoadingAudio(false);
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+      if (audio.currentTime > 0.05) {
+        lastKnownTimeRef.current = audio.currentTime;
+      }
+      // If iOS / OS paused playback while the PWA was in background (e.g. incoming
+      // phone call, Siri, alarm), mark the pipeline for a clean hard-reset on resume.
+      if (typeof document !== 'undefined' && document.hidden) {
+        needsHardReloadRef.current = true;
+      }
+    };
+
+    const handleWaiting = () => {
+      if (isInternalResetRef.current) return;
+      setIsLoadingAudio(true);
+    };
+
+    const handleStalled = () => {
+      if (isInternalResetRef.current) return;
+      if (isPlayingFromCacheRef.current) {
+        needsHardReloadRef.current = true;
+      }
+    };
+
+    const handleEnded = () => {
+      const list = queueRef.current;
+      const mode = playModeRef.current;
+      const idx = currentIndexRef.current;
+
+      if (mode === 'repeat-one') {
+        audio.currentTime = 0;
+        lastKnownTimeRef.current = 0;
+        lastObservedTimeRef.current = 0;
+        lastProgressAtRef.current = Date.now();
+        void audio.play().catch(() => {
+          const track = list[idx];
+          if (track) {
+            void loadAndPlayTrackRef.current(track, true, { hardReset: true });
+          }
+        });
+        return;
       }
 
+      const nextIdx = getNextTrackIndex(list.length, idx, mode, 'ended');
+      if (nextIdx === null) {
+        // Sequential playback reached end of queue
+        setIsPlaying(false);
+        setIsLoadingAudio(false);
+        return;
+      }
+
+      recoveryAttemptsRef.current = 0;
+      needsHardReloadRef.current = false;
+      lastKnownTimeRef.current = 0;
+      setCurrentIndex(nextIdx);
+      currentIndexRef.current = nextIdx;
+      void loadAndPlayTrackRef.current(list[nextIdx], true);
+    };
+
+    const handleError = () => {
+      if (isInternalResetRef.current) return;
+      setIsLoadingAudio(false);
+      setIsPlaying(false);
+      needsHardReloadRef.current = true;
+      if (audio.src) {
+        setPlaybackError('音频播放出错，点击播放可自动重新加载');
+      }
+    };
+
+    audio.addEventListener('timeupdate', handleTimeUpdate);
+    audio.addEventListener('loadedmetadata', handleLoadedMetadata);
+    audio.addEventListener('canplay', handleCanPlay);
+    audio.addEventListener('playing', handlePlaying);
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handlePause);
+    audio.addEventListener('waiting', handleWaiting);
+    audio.addEventListener('stalled', handleStalled);
+    audio.addEventListener('ended', handleEnded);
+    audio.addEventListener('error', handleError);
+
+    detachAudioRef.current = () => {
+      audio.removeEventListener('timeupdate', handleTimeUpdate);
+      audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      audio.removeEventListener('canplay', handleCanPlay);
+      audio.removeEventListener('playing', handlePlaying);
+      audio.removeEventListener('play', handlePlay);
+      audio.removeEventListener('pause', handlePause);
+      audio.removeEventListener('waiting', handleWaiting);
+      audio.removeEventListener('stalled', handleStalled);
+      audio.removeEventListener('ended', handleEnded);
+      audio.removeEventListener('error', handleError);
       try {
-        // 1. Offline-first: ALWAYS check local IndexedDB cache first!
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        // ignore cleanup errors
+      }
+    };
+
+    return audio;
+  }, []);
+
+  const loadAndPlayTrack = useCallback(
+    async (track: Track, autoPlay = true, options: LoadTrackOptions = {}) => {
+      const {
+        startTime = 0,
+        hardReset = false,
+        replaceElement = false,
+        silentAutoplayFail = false,
+      } = options;
+
+      const reqId = ++loadRequestIdRef.current;
+      isLoadInFlightRef.current = true;
+      ensurePlaybackAudioSession(hardReset || replaceElement);
+
+      let audio = audioRef.current;
+      if (!audio || replaceElement) {
+        audio = createAndAttachAudio();
+        // Calling load() synchronously inside the tap handler blesses the element on iOS WebKit
+        try {
+          audio.load();
+        } catch {
+          // ignore
+        }
+      } else if (hardReset) {
+        // Synchronously drop WebKit's wedged AVPlayer while preserving user activation
+        isInternalResetRef.current = true;
+        try {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } finally {
+          isInternalResetRef.current = false;
+        }
+      } else {
+        isInternalResetRef.current = true;
+        try {
+          audio.pause();
+        } finally {
+          isInternalResetRef.current = false;
+        }
+      }
+
+      const targetStartTime = Number.isFinite(startTime) && startTime > 0 ? startTime : 0;
+      setIsLoadingAudio(true);
+      setPlaybackError(null);
+      setCurrentTime(targetStartTime);
+      lastKnownTimeRef.current = targetStartTime;
+      if (track.duration && track.duration > 0) {
+        setDuration(track.duration);
+      } else if (targetStartTime === 0) {
+        setDuration(0);
+      }
+
+      const previousObjectUrl = activeObjectUrlRef.current;
+      activeObjectUrlRef.current = null;
+      let prevRevoked = false;
+      const revokePreviousUrl = () => {
+        if (!prevRevoked && previousObjectUrl) {
+          prevRevoked = true;
+          try {
+            URL.revokeObjectURL(previousObjectUrl);
+          } catch {
+            // ignore
+          }
+        }
+      };
+
+      try {
+        // 1. Offline-first: ALWAYS fetch a fresh Blob from IndexedDB cache first!
         const cachedBlob = await getAudioBlob(track.id);
-        if (reqId !== loadRequestIdRef.current) return;
+        if (reqId !== loadRequestIdRef.current) {
+          revokePreviousUrl();
+          return;
+        }
 
         let src: string;
         if (cachedBlob?.blob) {
           src = URL.createObjectURL(cachedBlob.blob);
           activeObjectUrlRef.current = src;
           setIsPlayingFromCache(true);
+          isPlayingFromCacheRef.current = true;
         } else if (track.streamUrl) {
           if (!navigator.onLine) {
+            revokePreviousUrl();
+            isLoadInFlightRef.current = false;
             setIsLoadingAudio(false);
             setIsPlaying(false);
             setIsPlayingFromCache(false);
+            isPlayingFromCacheRef.current = false;
             const msg = '当前处于离线状态，该曲目尚未下载缓存';
             setPlaybackError(msg);
             pushToast(msg, 'error');
@@ -447,7 +718,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
           src = track.streamUrl;
           setIsPlayingFromCache(false);
+          isPlayingFromCacheRef.current = false;
         } else {
+          revokePreviousUrl();
+          isLoadInFlightRef.current = false;
           setIsLoadingAudio(false);
           setIsPlaying(false);
           const msg = '本地音频缓存已不存在，请重新导入';
@@ -457,26 +731,99 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
 
         audio.loop = playModeRef.current === 'repeat-one';
+        audio.volume = volumeRef.current;
         audio.src = src;
         audio.load();
+        revokePreviousUrl();
         void updateMediaSession(track);
 
-        if (autoPlay) {
-          await audio.play();
-          if (reqId === loadRequestIdRef.current) {
-            setIsPlaying(true);
-            setIsLoadingAudio(false);
+        // Wait for metadata before seeking so iOS Safari does not silently ignore currentTime
+        let clampedResumeTime = 0;
+        if (targetStartTime > 0.1) {
+          await waitForAudioReadyForSeek(audio);
+          if (reqId !== loadRequestIdRef.current) return;
+          const resolvedDuration =
+            Number.isFinite(audio.duration) && audio.duration > 0
+              ? audio.duration
+              : track.duration || 0;
+          clampedResumeTime = computeResumeTime(0, targetStartTime, resolvedDuration);
+          if (clampedResumeTime > 0) {
+            try {
+              audio.currentTime = clampedResumeTime;
+              setCurrentTime(clampedResumeTime);
+              lastKnownTimeRef.current = clampedResumeTime;
+            } catch {
+              // ignore if seek rejected before play
+            }
           }
-        } else {
+        }
+
+        if (autoPlay) {
+          const playTimeoutMs = isPlayingFromCacheRef.current ? 3500 : 7500;
+          await playAudioWithTimeout(audio, playTimeoutMs);
+          if (reqId !== loadRequestIdRef.current) return;
+
+          // Fallback seek if iOS ignored currentTime before play() unlocked metadata
+          if (clampedResumeTime > 0.5 && audio.currentTime < 0.5) {
+            try {
+              const resolvedDuration =
+                Number.isFinite(audio.duration) && audio.duration > 0
+                  ? audio.duration
+                  : track.duration || 0;
+              const safePos = computeResumeTime(0, clampedResumeTime, resolvedDuration);
+              if (safePos > 0) {
+                audio.currentTime = safePos;
+                setCurrentTime(safePos);
+                lastKnownTimeRef.current = safePos;
+              }
+            } catch {
+              // ignore
+            }
+          }
+
+          needsHardReloadRef.current = false;
+          lastBackgroundDurationRef.current = 0;
+          lastObservedTimeRef.current = audio.currentTime || clampedResumeTime;
+          lastProgressAtRef.current = Date.now();
+          isLoadInFlightRef.current = false;
+          setIsPlaying(true);
+          setIsLoadingAudio(false);
+        } else if (reqId === loadRequestIdRef.current) {
+          needsHardReloadRef.current = false;
+          isLoadInFlightRef.current = false;
           setIsLoadingAudio(false);
         }
       } catch (err) {
+        revokePreviousUrl();
         if (reqId !== loadRequestIdRef.current) return;
+        const name = (err as Error)?.name;
+        if (name === 'PlayTimeoutError' && !replaceElement) {
+          // Wedged HTMLAudioElement hung play() without settling; recreate element once
+          isLoadInFlightRef.current = false;
+          await loadAndPlayTrackRef.current(track, true, {
+            startTime: targetStartTime,
+            hardReset: true,
+            replaceElement: true,
+            silentAutoplayFail,
+          });
+          return;
+        }
+        isLoadInFlightRef.current = false;
         setIsLoadingAudio(false);
         setIsPlaying(false);
-        const name = (err as Error)?.name;
         if (name === 'NotAllowedError') {
-          setPlaybackError('浏览器拦截了自动播放，请点击播放按钮继续');
+          // Fresh audio source is loaded & parked at targetStartTime; next user tap plays cleanly
+          needsHardReloadRef.current = false;
+          if (silentAutoplayFail) {
+            pushToast('通话或切出后音频已重连，点击播放继续', 'info');
+          } else {
+            setPlaybackError('浏览器拦截了自动播放，请点击播放按钮继续');
+          }
+        } else if (name === 'AbortError') {
+          // Benign abort from rapid user switching
+        } else if (name === 'PlayTimeoutError') {
+          needsHardReloadRef.current = true;
+          setPlaybackError('音频通道响应超时，请点击播放重试');
         } else {
           const msg =
             track.source === 'audius'
@@ -487,13 +834,17 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
     },
-    [pushToast, updateMediaSession],
+    [createAndAttachAudio, pushToast, updateMediaSession],
   );
+  loadAndPlayTrackRef.current = loadAndPlayTrack;
 
   const playQueueAt = useCallback(
     async (index: number) => {
       const list = queueRef.current;
       if (index < 0 || index >= list.length) return;
+      recoveryAttemptsRef.current = 0;
+      needsHardReloadRef.current = false;
+      lastKnownTimeRef.current = 0;
       setCurrentIndex(index);
       currentIndexRef.current = index;
       const target = list[index];
@@ -537,6 +888,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Standard music player UX: if past 4 seconds, restart current song first
     if (audio && audio.currentTime > 4) {
       audio.currentTime = 0;
+      lastKnownTimeRef.current = 0;
       setCurrentTime(0);
       return;
     }
@@ -552,128 +904,271 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [playQueueAt]);
 
-  // Create and wire singleton HTMLAudioElement
-  useEffect(() => {
-    const audio = new Audio();
-    audio.preload = 'auto';
-    audio.volume = volume;
-    audio.loop = playModeRef.current === 'repeat-one';
-    audioRef.current = audio;
+  const recoverCurrentTrack = useCallback(
+    async (options: { replaceElement?: boolean; silentAutoplayFail?: boolean } = {}) => {
+      const track = currentTrackRef.current;
+      if (!track) return;
+      const audio = audioRef.current;
+      const resumeAt = computeResumeTime(
+        audio?.currentTime || 0,
+        lastKnownTimeRef.current,
+        audio && Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : track.duration || 0,
+      );
+      await loadAndPlayTrack(track, true, {
+        startTime: resumeAt,
+        hardReset: true,
+        replaceElement: options.replaceElement,
+        silentAutoplayFail: options.silentAutoplayFail,
+      });
+    },
+    [loadAndPlayTrack],
+  );
 
-    const handleTimeUpdate = () => {
-      setCurrentTime(audio.currentTime || 0);
-      if ('mediaSession' in navigator && Number.isFinite(audio.duration) && audio.duration > 0) {
-        try {
-          navigator.mediaSession.setPositionState({
-            duration: audio.duration,
-            playbackRate: audio.playbackRate || 1,
-            position: Math.min(audio.currentTime, audio.duration),
-          });
-        } catch {
-          // ignore
+  const pausePlayback = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.currentTime > 0.05) {
+      lastKnownTimeRef.current = audio.currentTime;
+    }
+    // If the user taps pause while audio was frozen (currentTime stopped advancing),
+    // force a clean pipeline reset on the next play tap so it immediately unstucks.
+    if (!audio.paused && Date.now() - lastProgressAtRef.current >= 1200) {
+      needsHardReloadRef.current = true;
+    }
+    audio.pause();
+    setIsPlaying(false);
+    setIsLoadingAudio(false);
+  }, []);
+
+  const resumePlayback = useCallback(async () => {
+    const track = currentTrackRef.current;
+    const audio = audioRef.current;
+    if (!track || !audio) return;
+
+    ensurePlaybackAudioSession(false);
+
+    const needsReload = shouldHardReloadOnResume({
+      hasSrc: Boolean(audio.src),
+      hasError: Boolean(audio.error),
+      readyState: audio.readyState,
+      needsHardReload: needsHardReloadRef.current,
+      wasBackgroundedMs: lastBackgroundDurationRef.current,
+      isFromCache: isPlayingFromCacheRef.current,
+    });
+
+    if (needsReload) {
+      recoveryAttemptsRef.current = 0;
+      await recoverCurrentTrack({ replaceElement: false, silentAutoplayFail: false });
+      return;
+    }
+
+    lastObservedTimeRef.current = audio.currentTime || 0;
+    lastProgressAtRef.current = Date.now();
+    try {
+      const timeoutMs = isPlayingFromCacheRef.current ? 3000 : 6000;
+      await playAudioWithTimeout(audio, timeoutMs);
+      lastBackgroundDurationRef.current = 0;
+    } catch (err) {
+      const timedOut = (err as Error)?.name === 'PlayTimeoutError';
+      await recoverCurrentTrack({
+        replaceElement: timedOut,
+        silentAutoplayFail: false,
+      });
+    }
+  }, [recoverCurrentTrack]);
+
+  // Create initial HTMLAudioElement + configure iOS AudioSession
+  useEffect(() => {
+    ensurePlaybackAudioSession(false);
+    createAndAttachAudio();
+
+    return () => {
+      if (detachAudioRef.current) {
+        detachAudioRef.current();
+        detachAudioRef.current = null;
+      }
+      if (activeObjectUrlRef.current) {
+        URL.revokeObjectURL(activeObjectUrlRef.current);
+        activeObjectUrlRef.current = null;
+      }
+      if (activeMediaArtUrlRef.current) {
+        URL.revokeObjectURL(activeMediaArtUrlRef.current);
+        activeMediaArtUrlRef.current = null;
+      }
+    };
+  }, [createAndAttachAudio]);
+
+  // Listen to iOS AudioSession interruptions (phone calls, Siri, alarms) & page visibility
+  useEffect(() => {
+    const audioSession = getAudioSession();
+    let visibleVerifyTimer: number | null = null;
+
+    const handleAudioSessionStateChange = () => {
+      const session = getAudioSession();
+      if (!session) return;
+      if (session.state === 'interrupted') {
+        const audio = audioRef.current;
+        if (audio && audio.currentTime > 0.05) {
+          lastKnownTimeRef.current = audio.currentTime;
+        }
+        needsHardReloadRef.current = true;
+        if (audio?.paused) {
+          setIsPlaying(false);
+          setIsLoadingAudio(false);
         }
       }
     };
 
-    const handleLoadedMetadata = () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        setDuration(audio.duration);
-      }
-      setIsLoadingAudio(false);
-    };
+    const verifyAfterReturningToForeground = () => {
+      const audio = audioRef.current;
+      const track = currentTrackRef.current;
+      if (!audio || !track) return;
 
-    const handleCanPlay = () => {
-      setIsLoadingAudio(false);
-    };
-
-    const handlePlay = () => {
-      setIsPlaying(true);
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = 'playing';
-      }
-    };
-
-    const handlePause = () => {
-      setIsPlaying(false);
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = 'paused';
-      }
-    };
-
-    const handleWaiting = () => {
-      setIsLoadingAudio(true);
-    };
-
-    const handleEnded = () => {
-      const list = queueRef.current;
-      const mode = playModeRef.current;
-      const idx = currentIndexRef.current;
-
-      if (mode === 'repeat-one') {
-        audio.currentTime = 0;
-        void audio.play();
-        return;
+      const hiddenMs = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+      hiddenAtRef.current = null;
+      if (hiddenMs > 0) {
+        lastBackgroundDurationRef.current = Math.max(lastBackgroundDurationRef.current, hiddenMs);
       }
 
-      const nextIdx = getNextTrackIndex(list.length, idx, mode, 'ended');
-      if (nextIdx === null) {
-        // Sequential playback reached end of queue
+      if (audio.paused || audio.ended) {
         setIsPlaying(false);
+        setIsLoadingAudio(false);
+        if (isPlayingFromCacheRef.current && hiddenMs >= 60_000) {
+          needsHardReloadRef.current = true;
+        }
         return;
       }
 
-      setCurrentIndex(nextIdx);
-      currentIndexRef.current = nextIdx;
-      void loadAndPlayTrack(list[nextIdx], true);
+      // Audio claims to be playing (!audio.paused) after returning from background / phone call.
+      // Verify currentTime actually advances; if frozen, trigger hard recovery automatically.
+      const baseline = audio.currentTime || 0;
+      lastObservedTimeRef.current = baseline;
+      lastProgressAtRef.current = Date.now();
+      if (visibleVerifyTimer !== null) {
+        window.clearTimeout(visibleVerifyTimer);
+      }
+      visibleVerifyTimer = window.setTimeout(() => {
+        visibleVerifyTimer = null;
+        const currentAudio = audioRef.current;
+        if (
+          !currentAudio ||
+          currentAudio.paused ||
+          currentAudio.ended ||
+          isLoadInFlightRef.current ||
+          document.hidden
+        ) {
+          return;
+        }
+        const nowTime = currentAudio.currentTime || 0;
+        const stuck = Math.abs(nowTime - baseline) < 0.05;
+        if (stuck && (isPlayingFromCacheRef.current || currentAudio.readyState >= 3)) {
+          recoveryAttemptsRef.current = Math.min(recoveryAttemptsRef.current + 1, 2);
+          void recoverCurrentTrack({
+            replaceElement: recoveryAttemptsRef.current > 1,
+            silentAutoplayFail: true,
+          });
+        }
+      }, 900);
     };
 
-    const handleError = () => {
-      setIsLoadingAudio(false);
-      setIsPlaying(false);
-      if (audio.src) {
-        setPlaybackError('音频播放出错，该音源可能暂时不可用');
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        const audio = audioRef.current;
+        if (audio && audio.currentTime > 0.05) {
+          lastKnownTimeRef.current = audio.currentTime;
+        }
+        if (visibleVerifyTimer !== null) {
+          window.clearTimeout(visibleVerifyTimer);
+          visibleVerifyTimer = null;
+        }
+      } else if (document.visibilityState === 'visible') {
+        verifyAfterReturningToForeground();
       }
     };
 
-    audio.addEventListener('timeupdate', handleTimeUpdate);
-    audio.addEventListener('loadedmetadata', handleLoadedMetadata);
-    audio.addEventListener('canplay', handleCanPlay);
-    audio.addEventListener('play', handlePlay);
-    audio.addEventListener('pause', handlePause);
-    audio.addEventListener('waiting', handleWaiting);
-    audio.addEventListener('ended', handleEnded);
-    audio.addEventListener('error', handleError);
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        needsHardReloadRef.current = true;
+        verifyAfterReturningToForeground();
+      }
+    };
+
+    audioSession?.addEventListener?.('statechange', handleAudioSessionStateChange);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handlePageShow);
 
     return () => {
-      audio.pause();
-      audio.removeEventListener('timeupdate', handleTimeUpdate);
-      audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      audio.removeEventListener('canplay', handleCanPlay);
-      audio.removeEventListener('play', handlePlay);
-      audio.removeEventListener('pause', handlePause);
-      audio.removeEventListener('waiting', handleWaiting);
-      audio.removeEventListener('ended', handleEnded);
-      audio.removeEventListener('error', handleError);
-      if (activeObjectUrlRef.current) {
-        URL.revokeObjectURL(activeObjectUrlRef.current);
+      if (visibleVerifyTimer !== null) {
+        window.clearTimeout(visibleVerifyTimer);
       }
-      if (activeMediaArtUrlRef.current) {
-        URL.revokeObjectURL(activeMediaArtUrlRef.current);
-      }
+      audioSession?.removeEventListener?.('statechange', handleAudioSessionStateChange);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handlePageShow);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [recoverCurrentTrack]);
 
-  // Wire Media Session action handlers
+  // Playback freeze watchdog: catches iOS silent deadlock where audio.play() resolves
+  // and UI shows Pause (||), yet currentTime never advances after a phone call interruption.
+  useEffect(() => {
+    if (!isPlaying) return;
+
+    const timer = window.setInterval(() => {
+      const audio = audioRef.current;
+      const track = currentTrackRef.current;
+      if (!audio || !track) return;
+
+      const decision = evaluatePlaybackStall({
+        isPlayingExpected: !audio.paused && !audio.ended,
+        isLoadingInFlight: isLoadInFlightRef.current,
+        currentTime: audio.currentTime || 0,
+        lastObservedTime: lastObservedTimeRef.current,
+        msSinceLastProgress: Date.now() - lastProgressAtRef.current,
+        readyState: audio.readyState,
+        isFromCache: isPlayingFromCacheRef.current,
+        isOnline: navigator.onLine,
+        hasAudioError: Boolean(audio.error),
+        recoveryAttempts: recoveryAttemptsRef.current,
+      });
+
+      if (decision === 'progress') {
+        lastObservedTimeRef.current = audio.currentTime || 0;
+        lastProgressAtRef.current = Date.now();
+        recoveryAttemptsRef.current = 0;
+        needsHardReloadRef.current = false;
+      } else if (decision === 'recover-reset' || decision === 'recover-recreate') {
+        recoveryAttemptsRef.current += 1;
+        void recoverCurrentTrack({
+          replaceElement: decision === 'recover-recreate',
+          silentAutoplayFail: true,
+        });
+      } else if (decision === 'give-up') {
+        recoveryAttemptsRef.current = 0;
+        needsHardReloadRef.current = true;
+        audio.pause();
+        setIsPlaying(false);
+        setIsLoadingAudio(false);
+        setPlaybackError('音频被系统中断，请点击播放重新连接');
+      }
+    }, 750);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isPlaying, recoverCurrentTrack]);
+
+  // Wire Media Session action handlers (Lock Screen / Dynamic Island / AirPods)
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     try {
       ms.setActionHandler('play', () => {
-        void audioRef.current?.play();
+        void resumePlayback();
       });
       ms.setActionHandler('pause', () => {
-        audioRef.current?.pause();
+        pausePlayback();
       });
       ms.setActionHandler('nexttrack', () => {
         void nextTrack();
@@ -684,13 +1179,33 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ms.setActionHandler('seekto', (details) => {
         if (audioRef.current && typeof details.seekTime === 'number') {
           audioRef.current.currentTime = details.seekTime;
+          lastKnownTimeRef.current = details.seekTime;
           setCurrentTime(details.seekTime);
         }
       });
     } catch {
       // ignore unsupported handlers
     }
-  }, [nextTrack, prevTrack]);
+  }, [nextTrack, pausePlayback, prevTrack, resumePlayback]);
+
+  const togglePlayPause = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio || !currentTrack) return;
+
+    if (!audio.src) {
+      await loadAndPlayTrack(currentTrack, true, {
+        startTime: lastKnownTimeRef.current,
+        hardReset: true,
+      });
+      return;
+    }
+
+    if (audio.paused) {
+      await resumePlayback();
+    } else {
+      pausePlayback();
+    }
+  }, [currentTrack, loadAndPlayTrack, pausePlayback, resumePlayback]);
 
   const playTrack = useCallback(
     async (track: Track, list?: Track[]) => {
@@ -702,6 +1217,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           syncedList.unshift(syncedTrack);
           idx = 0;
         }
+        recoveryAttemptsRef.current = 0;
+        needsHardReloadRef.current = false;
+        lastKnownTimeRef.current = 0;
         setQueue(syncedList);
         queueRef.current = syncedList;
         setCurrentIndex(idx);
@@ -714,17 +1232,19 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (existingIdx !== -1) {
         // Toggle play/pause if clicking currently active loaded track
         if (existingIdx === currentIndexRef.current && audioRef.current?.src) {
-          if (audioRef.current.paused) {
-            await audioRef.current.play();
-          } else {
-            audioRef.current.pause();
-          }
+          await togglePlayPause();
           return;
         }
+        recoveryAttemptsRef.current = 0;
+        needsHardReloadRef.current = false;
+        lastKnownTimeRef.current = 0;
         setCurrentIndex(existingIdx);
         currentIndexRef.current = existingIdx;
         await loadAndPlayTrack(queueRef.current[existingIdx], true);
       } else {
+        recoveryAttemptsRef.current = 0;
+        needsHardReloadRef.current = false;
+        lastKnownTimeRef.current = 0;
         const nextQueue = [syncedTrack, ...queueRef.current];
         setQueue(nextQueue);
         queueRef.current = nextQueue;
@@ -733,7 +1253,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         await loadAndPlayTrack(syncedTrack, true);
       }
     },
-    [libraryMap, loadAndPlayTrack],
+    [libraryMap, loadAndPlayTrack, togglePlayPause],
   );
 
   const addToQueue = useCallback(
@@ -775,32 +1295,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [loadAndPlayTrack]);
 
-  const togglePlayPause = useCallback(async () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (!currentTrack) return;
-
-    if (!audio.src) {
-      await loadAndPlayTrack(currentTrack, true);
-      return;
-    }
-
-    if (audio.paused) {
-      try {
-        await audio.play();
-      } catch {
-        await loadAndPlayTrack(currentTrack, true);
-      }
-    } else {
-      audio.pause();
-    }
-  }, [currentTrack, loadAndPlayTrack]);
-
   const seekTo = useCallback((seconds: number) => {
     const audio = audioRef.current;
     if (!audio || !Number.isFinite(seconds)) return;
     const clamped = Math.max(0, Math.min(seconds, audio.duration || seconds));
     audio.currentTime = clamped;
+    lastKnownTimeRef.current = clamped;
+    lastObservedTimeRef.current = clamped;
+    lastProgressAtRef.current = Date.now();
     setCurrentTime(clamped);
   }, []);
 
@@ -827,11 +1329,23 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const closePlayer = useCallback(() => {
     loadRequestIdRef.current += 1;
+    isLoadInFlightRef.current = false;
+    recoveryAttemptsRef.current = 0;
+    needsHardReloadRef.current = false;
+    lastKnownTimeRef.current = 0;
+    lastObservedTimeRef.current = 0;
+    lastBackgroundDurationRef.current = 0;
+    isPlayingFromCacheRef.current = false;
     const audio = audioRef.current;
     if (audio) {
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
+      isInternalResetRef.current = true;
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } finally {
+        isInternalResetRef.current = false;
+      }
     }
     if (activeObjectUrlRef.current) {
       URL.revokeObjectURL(activeObjectUrlRef.current);
