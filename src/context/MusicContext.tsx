@@ -24,6 +24,7 @@ import {
   getArtworkBlob,
   getAudioBlob,
   getStorageStats,
+  repairAllCachedFragmentedMp4Blobs,
   requestPersistentStorage,
   saveFavoriteFolders,
   upsertTrack,
@@ -167,6 +168,7 @@ const MusicContext = createContext<MusicContextValue | null>(null);
 const MODE_STORAGE_KEY = 'fm_play_mode';
 const VOL_STORAGE_KEY = 'fm_volume';
 const LAST_QUEUE_KEY = 'fm_last_queue_v1';
+const FMP4_REPAIR_FLAG_KEY = 'fm_fmp4_cache_repair_v1';
 
 function readInitialPlayMode(): PlayMode {
   try {
@@ -327,11 +329,26 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     let active = true;
     void (async () => {
+      // One-time offline repair for any pre-36d0d6b cached fMP4 blobs still in IndexedDB
+      let repairedCount = 0;
+      try {
+        if (localStorage.getItem(FMP4_REPAIR_FLAG_KEY) !== 'done') {
+          repairedCount = await repairAllCachedFragmentedMp4Blobs();
+          localStorage.setItem(FMP4_REPAIR_FLAG_KEY, 'done');
+        }
+      } catch {
+        // Fallback: getAudioBlob() still repairs individual tracks on-the-fly when played
+      }
+
       const [map, repoList] = await Promise.all([
         refreshLibrary(),
         fetchRepoPreloadedTracks(),
       ]);
       if (!active) return;
+
+      if (repairedCount > 0) {
+        pushToast(`已自动修复 ${repairedCount} 首已缓存音频的时长信息`, 'success');
+      }
 
       setRawRepoTracks(repoList);
 
@@ -365,7 +382,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       active = false;
     };
-  }, [refreshLibrary]);
+  }, [pushToast, refreshLibrary]);
 
   // Persist queue snapshot so reopening PWA restores last track
   useEffect(() => {

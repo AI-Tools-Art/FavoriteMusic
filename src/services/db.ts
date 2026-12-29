@@ -6,6 +6,7 @@ import type {
   StorageStats,
   Track,
 } from '../types/music';
+import { repairFragmentedMp4Blob } from './fmp4Repair';
 
 interface FavoriteMusicDB extends DBSchema {
   tracks: {
@@ -97,12 +98,14 @@ export async function saveAudioBlob(
   blob: Blob,
   mimeType: string,
 ): Promise<AudioBlobRecord> {
+  const repaired = await repairFragmentedMp4Blob(blob).catch(() => null);
+  const finalBlob = repaired ?? blob;
   const db = await getDB();
   const record: AudioBlobRecord = {
     id,
-    blob,
-    size: blob.size,
-    mimeType: mimeType || blob.type || 'audio/mpeg',
+    blob: finalBlob,
+    size: finalBlob.size,
+    mimeType: mimeType || finalBlob.type || 'audio/mpeg',
     cachedAt: Date.now(),
   };
   await db.put('audioBlobs', record);
@@ -111,7 +114,63 @@ export async function saveAudioBlob(
 
 export async function getAudioBlob(id: string): Promise<AudioBlobRecord | undefined> {
   const db = await getDB();
-  return db.get('audioBlobs', id);
+  const record = await db.get('audioBlobs', id);
+  if (!record?.blob) return record;
+
+  // On-the-fly lossless repair for any pre-36d0d6b cached fMP4 blobs still in IndexedDB
+  const repaired = await repairFragmentedMp4Blob(record.blob).catch(() => null);
+  if (!repaired) return record;
+
+  const updatedRecord: AudioBlobRecord = {
+    ...record,
+    blob: repaired,
+    size: repaired.size,
+  };
+  await db.put('audioBlobs', updatedRecord);
+
+  const track = await db.get('tracks', id);
+  if (track) {
+    await db.put('tracks', {
+      ...track,
+      cachedSize: repaired.size,
+    });
+  }
+  return updatedRecord;
+}
+
+/**
+ * Scans all cached audio blobs in IndexedDB and losslessly repairs any
+ * pre-36d0d6b YouTube DASH fMP4 headers in-place (100% offline, zero download).
+ */
+export async function repairAllCachedFragmentedMp4Blobs(): Promise<number> {
+  const db = await getDB();
+  const keys = await db.getAllKeys('audioBlobs');
+  let repairedCount = 0;
+
+  for (const id of keys) {
+    const record = await db.get('audioBlobs', id);
+    if (!record?.blob) continue;
+
+    const repaired = await repairFragmentedMp4Blob(record.blob).catch(() => null);
+    if (!repaired) continue;
+
+    await db.put('audioBlobs', {
+      ...record,
+      blob: repaired,
+      size: repaired.size,
+    });
+
+    const track = await db.get('tracks', id);
+    if (track) {
+      await db.put('tracks', {
+        ...track,
+        cachedSize: repaired.size,
+      });
+    }
+    repairedCount += 1;
+  }
+
+  return repairedCount;
 }
 
 export async function deleteAudioBlob(id: string): Promise<void> {
