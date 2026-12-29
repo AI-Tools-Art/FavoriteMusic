@@ -21,6 +21,7 @@ interface TrackRowProps {
 }
 
 const SOURCE_LABEL: Record<Track['source'], string> = {
+  archive: '华语档案',
   audius: 'Audius',
   jamendo: 'Jamendo',
   itunes: 'iTunes',

@@ -4,6 +4,7 @@ import {
   DownloadCloud,
   Headphones,
   Loader2,
+  Music2,
   Play,
   Radio,
   RefreshCw,
@@ -15,8 +16,10 @@ import {
 import type { SearchProvider, Track } from '../types/music';
 import { useMusic } from '../context/MusicContext';
 import {
+  fetchArchiveChineseTrending,
   fetchAudiusTrending,
   fetchJamendoTrending,
+  searchArchiveChinese,
   searchAudius,
   searchItunes,
   searchJamendo,
@@ -24,6 +27,7 @@ import {
 import { TrackRow } from './TrackRow';
 
 const QUICK_TAGS: Record<Exclude<SearchProvider, 'local'>, string[]> = {
+  archive: ['邓丽君', '张学友', '陈奕迅', '张国荣', '王菲', '周杰伦', 'Beyond', '粤语经典', '国语情歌'],
   audius: ['Lo-Fi', 'Piano', 'Synthwave', 'Chill', 'Jazz', 'Acoustic', 'House', 'Ambient'],
   jamendo: ['Piano', 'Lo-Fi', 'Ambient', 'Chillout', 'Acoustic', 'Jazz', 'Rock', 'Electronic'],
   itunes: ['周杰伦', '陈奕迅', '林俊杰', 'Taylor Swift', 'Daft Punk', '久石让', 'City Pop'],
@@ -80,7 +84,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
       setError(null);
 
       try {
-        if (targetProvider === 'audius') {
+        if (targetProvider === 'archive') {
+          const data = term.trim()
+            ? await searchArchiveChinese(term, 30)
+            : await fetchArchiveChineseTrending(28);
+          if (reqId !== searchReqIdRef.current) return;
+          setResults(data);
+          setHasSearched(Boolean(term.trim()));
+        } else if (targetProvider === 'audius') {
           const data = term.trim()
             ? await searchAudius(term, 25)
             : await fetchAudiusTrending(24);
@@ -180,11 +191,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
             placeholder={
               provider === 'local'
                 ? '搜索仓库预存、已收藏与本地音乐…'
-                : provider === 'jamendo'
-                  ? '搜索免费完整曲目（Jamendo 曲库）…'
-                  : provider === 'itunes'
-                    ? '搜索主流歌手或歌名（iTunes 30s 试听）…'
-                    : '搜索曲名、艺人或风格（Audius 完整曲目）…'
+                : provider === 'archive'
+                  ? '搜索华语歌手或歌名（支持简繁 · 完整 MP3）…'
+                  : provider === 'jamendo'
+                    ? '搜索免费完整曲目（Jamendo 曲库）…'
+                    : provider === 'itunes'
+                      ? '搜索主流歌手或歌名（iTunes 30s 试听）…'
+                      : '搜索曲名、艺人或风格（Audius 完整曲目）…'
             }
           />
           {query && (
@@ -194,7 +207,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
               aria-label="清除搜索词"
               onClick={() => {
                 setQuery('');
-                if (provider === 'audius' || provider === 'jamendo') {
+                if (provider === 'archive' || provider === 'audius' || provider === 'jamendo') {
                   void runSearch('', provider);
                 }
               }}
@@ -220,6 +233,16 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
         >
           <Disc3 size={14} />
           本地
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={provider === 'archive'}
+          className={`segment-btn ${provider === 'archive' ? 'active' : ''}`}
+          onClick={() => handleProviderChange('archive')}
+        >
+          <Music2 size={14} />
+          华语
         </button>
         <button
           type="button"
@@ -292,26 +315,32 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           <h2 className="section-title">
             {provider === 'local'
               ? '本地与仓库预存曲库'
-              : provider === 'jamendo'
+              : provider === 'archive'
                 ? hasSearched && query.trim()
-                  ? `Jamendo 搜索：${query}`
-                  : 'Jamendo 热门完整曲目'
-                : provider === 'itunes'
-                  ? query.trim()
-                    ? `iTunes 搜索：${query}`
-                    : 'iTunes 主流曲库试听'
-                  : hasSearched && query.trim()
-                    ? `Audius 搜索：${query}`
-                    : 'Audius 热门完整曲目'}
+                  ? `华语档案搜索：${query}`
+                  : '华语经典完整曲库'
+                : provider === 'jamendo'
+                  ? hasSearched && query.trim()
+                    ? `Jamendo 搜索：${query}`
+                    : 'Jamendo 热门完整曲目'
+                  : provider === 'itunes'
+                    ? query.trim()
+                      ? `iTunes 搜索：${query}`
+                      : 'iTunes 主流曲库试听'
+                    : hasSearched && query.trim()
+                      ? `Audius 搜索：${query}`
+                      : 'Audius 热门完整曲目'}
           </h2>
           <div className="section-meta">
             {provider === 'local'
               ? '优先展示 GitHub 仓库 public/music/ 预存歌曲、本地导入文件及已收藏/缓存曲目'
-              : provider === 'jamendo'
-                ? 'Creative Commons 免版权完整 MP3 曲库 · 支持直接播放与下载离线缓存'
-                : provider === 'audius'
-                  ? '免费开放完整音频 · 点击右侧下载图标即可缓存到 App 离线播放'
-                  : '涵盖主流华语与欧美曲库（30 秒高质量试听片段，同样支持离线缓存）'}
+              : provider === 'archive'
+                ? 'Internet Archive 开放公共华语曲库 · 免费完整 MP3，支持简繁搜索与离线缓存'
+                : provider === 'jamendo'
+                  ? 'Creative Commons 免版权完整 MP3 曲库 · 支持直接播放与下载离线缓存'
+                  : provider === 'audius'
+                    ? '免费开放完整音频 · 点击右侧下载图标即可缓存到 App 离线播放'
+                    : '涵盖主流华语与欧美曲库（30 秒高质量试听片段，同样支持离线缓存）'}
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -375,11 +404,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           <h3>正在检索音乐…</h3>
           <p>
             正在连接{' '}
-            {provider === 'audius'
-              ? 'Audius'
-              : provider === 'jamendo'
-                ? 'Jamendo'
-                : 'iTunes'}{' '}
+            {provider === 'archive'
+              ? '华语档案 (Archive.org)'
+              : provider === 'audius'
+                ? 'Audius'
+                : provider === 'jamendo'
+                  ? 'Jamendo'
+                  : 'iTunes'}{' '}
             曲库，请稍候
           </p>
         </div>
@@ -391,7 +422,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
           </h3>
           <p>
             {provider === 'local'
-              ? '你可以把 MP3/M4A/FLAC 音频直接放入 GitHub 仓库的 public/music/ 目录推送上线，或切换上方 Audius / Jamendo / iTunes 搜索并收藏下载。'
+              ? '你可以把 MP3/M4A/FLAC 音频直接放入 GitHub 仓库的 public/music/ 目录推送上线，或切换上方 华语 / Audius / Jamendo / iTunes 搜索并收藏下载。'
               : '换个关键词试试，或点击上方推荐标签探索新音乐。'}
           </p>
           {provider === 'local' && (
@@ -399,18 +430,18 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ isOnline }) => {
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => handleProviderChange('jamendo')}
+                onClick={() => handleProviderChange('archive')}
               >
-                <Headphones size={15} />
-                逛逛 Jamendo 完整曲目
+                <Music2 size={15} />
+                逛逛 华语完整曲库
               </button>
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => handleProviderChange('audius')}
+                onClick={() => handleProviderChange('jamendo')}
               >
-                <Sparkles size={15} />
-                逛逛 Audius 热门
+                <Headphones size={15} />
+                逛逛 Jamendo 热门
               </button>
             </div>
           )}

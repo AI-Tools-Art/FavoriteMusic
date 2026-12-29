@@ -1,4 +1,4 @@
-export type TrackSource = 'audius' | 'jamendo' | 'itunes' | 'local' | 'repo' | 'url';
+export type TrackSource = 'archive' | 'audius' | 'jamendo' | 'itunes' | 'local' | 'repo' | 'url';
 
 export type PlayMode = 'sequential' | 'repeat-one' | 'repeat-all' | 'shuffle';
 
@@ -56,7 +56,7 @@ export interface StorageStats {
 
 export type ActiveTab = 'discover' | 'favorites' | 'offline' | 'library';
 
-export type SearchProvider = 'local' | 'audius' | 'jamendo' | 'itunes';
+export type SearchProvider = 'local' | 'archive' | 'audius' | 'jamendo' | 'itunes';
 
 export type FavoriteFolderId = 'heartbeat' | 'nostalgia' | 'flow' | 'parenting';
 

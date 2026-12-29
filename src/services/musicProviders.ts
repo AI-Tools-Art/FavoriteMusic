@@ -1,6 +1,10 @@
 import type { Track } from '../types/music';
 import { parseFilenameMetadata, parseID3v2Buffer } from './id3Parser';
 import { saveArtworkBlob, saveAudioBlob, upsertTrack } from './db';
+export {
+  fetchArchiveChineseTrending,
+  searchArchiveChinese,
+} from './archiveProvider';
 
 const AUDIUS_API_BASE = 'https://api.audius.co/v1';
 const JAMENDO_API_BASE = 'https://api.jamendo.com/v3.0';
