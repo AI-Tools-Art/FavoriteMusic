@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  isLikelyValidAudioBytes,
+  normalizeAudioMimeType,
   repairFragmentedMp4Blob,
   repairFragmentedMp4HeaderBytes,
 } from './fmp4Repair';
@@ -120,5 +122,29 @@ describe('fmp4Repair', () => {
     const fixedBytes = fs.readFileSync(fixedPath);
     const fixedBlob = new Blob([fixedBytes], { type: 'audio/mp4' });
     expect(await repairFragmentedMp4Blob(fixedBlob)).toBeNull();
+  });
+
+  it('normalizes missing or generic audio MIME types for Safari blob playback', () => {
+    expect(normalizeAudioMimeType('', 'repo:song.m4a')).toBe('audio/mp4');
+    expect(normalizeAudioMimeType('application/octet-stream', 'https://example.com/a.mp3')).toBe(
+      'audio/mpeg',
+    );
+    expect(normalizeAudioMimeType('audio/x-m4a')).toBe('audio/mp4');
+    expect(normalizeAudioMimeType('audio/mpeg; charset=binary')).toBe('audio/mpeg');
+  });
+
+  it('rejects truncated or HTML/JSON error payloads in audio integrity check', () => {
+    expect(isLikelyValidAudioBytes(new Uint8Array(100))).toBe(false);
+    const htmlPayload = new Uint8Array(1024);
+    htmlPayload.set(new TextEncoder().encode('<!DOCTYPE html><html>404</html>'));
+    expect(isLikelyValidAudioBytes(htmlPayload)).toBe(false);
+
+    const jsonPayload = new Uint8Array(1024);
+    jsonPayload.set(new TextEncoder().encode('  {"error":"not found"}'));
+    expect(isLikelyValidAudioBytes(jsonPayload)).toBe(false);
+
+    const validAudio = new Uint8Array(2048);
+    validAudio.set([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+    expect(isLikelyValidAudioBytes(validAudio)).toBe(true);
   });
 });

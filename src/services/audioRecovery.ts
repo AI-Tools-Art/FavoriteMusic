@@ -53,6 +53,14 @@ export const UNBUFFERED_STREAM_STALL_THRESHOLD_MS = 8000;
 export const BACKGROUND_BLOB_REFRESH_MS = 60_000;
 export const DEFAULT_MAX_RECOVERY_ATTEMPTS = 2;
 
+/**
+ * Valid 204-byte 10ms 8kHz 16-bit mono silent PCM WAV used to synchronously
+ * unlock HTMLAudioElement inside a user tap on iOS Safari / standalone PWA
+ * before awaiting async IndexedDB reads.
+ */
+export const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
 export function getAudioSession(): WebAudioSession | null {
   if (typeof navigator === 'undefined') return null;
   const nav = navigator as NavigatorWithAudioSession;

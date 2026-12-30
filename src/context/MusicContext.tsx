@@ -26,6 +26,7 @@ import {
   getStorageStats,
   repairAllCachedFragmentedMp4Blobs,
   requestPersistentStorage,
+  resetDBConnection,
   saveFavoriteFolders,
   upsertTrack,
 } from '../services/db';
@@ -62,6 +63,7 @@ import {
   getAudioSession,
   playAudioWithTimeout,
   shouldHardReloadOnResume,
+  SILENT_WAV_DATA_URI,
   waitForAudioReadyForSeek,
 } from '../services/audioRecovery';
 import { invalidateArtworkCache } from '../hooks/useTrackArtwork';
@@ -69,8 +71,35 @@ import { invalidateArtworkCache } from '../hooks/useTrackArtwork';
 interface LoadTrackOptions {
   startTime?: number;
   hardReset?: boolean;
+  resetAudioSession?: boolean;
   replaceElement?: boolean;
   silentAutoplayFail?: boolean;
+  fromUserGesture?: boolean;
+  skipCache?: boolean;
+}
+
+async function unlockAudioForUserGesture(audio: HTMLAudioElement): Promise<void> {
+  const prevMuted = audio.muted;
+  const prevLoop = audio.loop;
+  try {
+    audio.pause();
+    audio.muted = true;
+    audio.loop = false;
+    audio.src = SILENT_WAV_DATA_URI;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      await Promise.race([
+        playPromise.catch(() => {}),
+        new Promise<void>((resolve) => globalThis.setTimeout(resolve, 250)),
+      ]);
+    }
+    audio.pause();
+  } catch {
+    // Ignore on browsers that reject inline silent WAV unlock
+  } finally {
+    audio.muted = prevMuted;
+    audio.loop = prevLoop;
+  }
 }
 
 export interface ToastMessage {
@@ -168,7 +197,7 @@ const MusicContext = createContext<MusicContextValue | null>(null);
 const MODE_STORAGE_KEY = 'fm_play_mode';
 const VOL_STORAGE_KEY = 'fm_volume';
 const LAST_QUEUE_KEY = 'fm_last_queue_v1';
-const FMP4_REPAIR_FLAG_KEY = 'fm_fmp4_cache_repair_v1';
+const FMP4_REPAIR_FLAG_KEY = 'fm_fmp4_cache_repair_v2';
 
 function readInitialPlayMode(): PlayMode {
   try {
@@ -329,11 +358,15 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     let active = true;
     void (async () => {
-      // One-time offline repair for any pre-36d0d6b cached fMP4 blobs still in IndexedDB
+      // One-time offline audit & repair for cached audio blobs in IndexedDB
+      // (materializes contiguous Blobs & heals any pre-36d0d6b / sliced-blob entries)
       let repairedCount = 0;
+      let purgedCorruptedCount = 0;
       try {
         if (localStorage.getItem(FMP4_REPAIR_FLAG_KEY) !== 'done') {
-          repairedCount = await repairAllCachedFragmentedMp4Blobs();
+          const result = await repairAllCachedFragmentedMp4Blobs();
+          repairedCount = result.repairedCount;
+          purgedCorruptedCount = result.purgedCorruptedCount;
           localStorage.setItem(FMP4_REPAIR_FLAG_KEY, 'done');
         }
       } catch {
@@ -348,6 +381,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       if (repairedCount > 0) {
         pushToast(`已自动修复 ${repairedCount} 首已缓存音频的时长信息`, 'success');
+      } else if (purgedCorruptedCount > 0) {
+        pushToast(`已清理 ${purgedCorruptedCount} 首异常缓存，播放时将自动重新获取`, 'info');
       }
 
       setRawRepoTracks(repoList);
@@ -475,6 +510,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     audioRef.current = audio;
 
     const handleTimeUpdate = () => {
+      if (isInternalResetRef.current) return;
       const nowTime = audio.currentTime || 0;
       setCurrentTime(nowTime);
       if (nowTime > 0.05) {
@@ -501,6 +537,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     const handleLoadedMetadata = () => {
+      if (isInternalResetRef.current) return;
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
       }
@@ -508,10 +545,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     const handleCanPlay = () => {
+      if (isInternalResetRef.current) return;
       setIsLoadingAudio(false);
     };
 
     const handlePlaying = () => {
+      if (isInternalResetRef.current) return;
       setIsPlaying(true);
       setIsLoadingAudio(false);
       setPlaybackError(null);
@@ -562,6 +601,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     const handleEnded = () => {
+      if (isInternalResetRef.current) return;
       const list = queueRef.current;
       const mode = playModeRef.current;
       const idx = currentIndexRef.current;
@@ -574,7 +614,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         void audio.play().catch(() => {
           const track = list[idx];
           if (track) {
-            void loadAndPlayTrackRef.current(track, true, { hardReset: true });
+            void loadAndPlayTrackRef.current(track, true, {
+              hardReset: true,
+              resetAudioSession: true,
+            });
           }
         });
         return;
@@ -598,6 +641,26 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const handleError = () => {
       if (isInternalResetRef.current) return;
+      const track = currentTrackRef.current;
+      // If a cached blob fails to decode on iOS WebKit while online with a stream URL,
+      // automatically fall back to streaming the online/repo source instead of failing!
+      if (
+        isPlayingFromCacheRef.current &&
+        track?.streamUrl &&
+        navigator.onLine &&
+        !isLoadInFlightRef.current &&
+        recoveryAttemptsRef.current < 2
+      ) {
+        recoveryAttemptsRef.current += 1;
+        void loadAndPlayTrackRef.current(track, true, {
+          startTime: lastKnownTimeRef.current,
+          hardReset: true,
+          replaceElement: true,
+          skipCache: true,
+          silentAutoplayFail: true,
+        });
+        return;
+      }
       setIsLoadingAudio(false);
       setIsPlaying(false);
       needsHardReloadRef.current = true;
@@ -645,40 +708,20 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const {
         startTime = 0,
         hardReset = false,
+        resetAudioSession = false,
         replaceElement = false,
         silentAutoplayFail = false,
+        fromUserGesture = false,
+        skipCache = false,
       } = options;
 
       const reqId = ++loadRequestIdRef.current;
       isLoadInFlightRef.current = true;
-      ensurePlaybackAudioSession(hardReset || replaceElement);
+      ensurePlaybackAudioSession(resetAudioSession);
 
       let audio = audioRef.current;
       if (!audio || replaceElement) {
         audio = createAndAttachAudio();
-        // Calling load() synchronously inside the tap handler blesses the element on iOS WebKit
-        try {
-          audio.load();
-        } catch {
-          // ignore
-        }
-      } else if (hardReset) {
-        // Synchronously drop WebKit's wedged AVPlayer while preserving user activation
-        isInternalResetRef.current = true;
-        try {
-          audio.pause();
-          audio.removeAttribute('src');
-          audio.load();
-        } finally {
-          isInternalResetRef.current = false;
-        }
-      } else {
-        isInternalResetRef.current = true;
-        try {
-          audio.pause();
-        } finally {
-          isInternalResetRef.current = false;
-        }
       }
 
       const targetStartTime = Number.isFinite(startTime) && startTime > 0 ? startTime : 0;
@@ -690,6 +733,28 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setDuration(track.duration);
       } else if (targetStartTime === 0) {
         setDuration(0);
+      }
+
+      // Synchronously unlock HTMLAudioElement inside the user gesture BEFORE any async
+      // IndexedDB read so iOS Safari / standalone PWA never drops autoplay permission
+      // after reopening the next day or returning from a phone call.
+      isInternalResetRef.current = true;
+      try {
+        if (autoPlay && fromUserGesture) {
+          await unlockAudioForUserGesture(audio);
+          if (reqId !== loadRequestIdRef.current) {
+            isInternalResetRef.current = false;
+            return;
+          }
+        } else if (hardReset || replaceElement) {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } else {
+          audio.pause();
+        }
+      } finally {
+        isInternalResetRef.current = false;
       }
 
       const previousObjectUrl = activeObjectUrlRef.current;
@@ -707,8 +772,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
 
       try {
-        // 1. Offline-first: ALWAYS fetch a fresh Blob from IndexedDB cache first!
-        const cachedBlob = await getAudioBlob(track.id);
+        // 1. Offline-first: read & materialize a fresh RAM-backed Blob from IndexedDB
+        const cachedBlob = skipCache
+          ? undefined
+          : await getAudioBlob(track.id, track.streamUrl || track.title).catch(() => undefined);
         if (reqId !== loadRequestIdRef.current) {
           revokePreviousUrl();
           return;
@@ -749,6 +816,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         audio.loop = playModeRef.current === 'repeat-one';
         audio.volume = volumeRef.current;
+        audio.muted = false;
         audio.src = src;
         audio.load();
         revokePreviousUrl();
@@ -814,33 +882,61 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         revokePreviousUrl();
         if (reqId !== loadRequestIdRef.current) return;
         const name = (err as Error)?.name;
+
+        // If playing from a cached blob failed (except AbortError/NotAllowedError) and we
+        // have an online stream URL, automatically fall back to streaming the source!
+        if (
+          !skipCache &&
+          isPlayingFromCacheRef.current &&
+          track.streamUrl &&
+          navigator.onLine &&
+          name !== 'AbortError' &&
+          name !== 'NotAllowedError'
+        ) {
+          isLoadInFlightRef.current = false;
+          await loadAndPlayTrackRef.current(track, true, {
+            startTime: targetStartTime,
+            hardReset: true,
+            resetAudioSession: true,
+            replaceElement: true,
+            skipCache: true,
+            silentAutoplayFail,
+          });
+          return;
+        }
+
         if (name === 'PlayTimeoutError' && !replaceElement) {
           // Wedged HTMLAudioElement hung play() without settling; recreate element once
           isLoadInFlightRef.current = false;
           await loadAndPlayTrackRef.current(track, true, {
             startTime: targetStartTime,
             hardReset: true,
+            resetAudioSession: true,
             replaceElement: true,
+            skipCache,
             silentAutoplayFail,
           });
           return;
         }
+
         isLoadInFlightRef.current = false;
         setIsLoadingAudio(false);
         setIsPlaying(false);
         if (name === 'NotAllowedError') {
-          // Fresh audio source is loaded & parked at targetStartTime; next user tap plays cleanly
+          // Fresh audio source is loaded & parked at targetStartTime; next user tap plays synchronously
           needsHardReloadRef.current = false;
-          if (silentAutoplayFail) {
-            pushToast('通话或切出后音频已重连，点击播放继续', 'info');
-          } else {
-            setPlaybackError('浏览器拦截了自动播放，请点击播放按钮继续');
-          }
+          const msg = silentAutoplayFail
+            ? '音频已重新就绪，再点一次播放即可继续'
+            : '浏览器暂停了自动播放，请再点一次播放';
+          setPlaybackError(msg);
+          pushToast(msg, 'info');
         } else if (name === 'AbortError') {
           // Benign abort from rapid user switching
         } else if (name === 'PlayTimeoutError') {
           needsHardReloadRef.current = true;
-          setPlaybackError('音频通道响应超时，请点击播放重试');
+          const msg = '音频通道响应超时，请再点一次播放重试';
+          setPlaybackError(msg);
+          pushToast(msg, 'error');
         } else {
           const msg =
             track.source === 'audius'
@@ -865,7 +961,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCurrentIndex(index);
       currentIndexRef.current = index;
       const target = list[index];
-      await loadAndPlayTrack(target, true);
+      await loadAndPlayTrack(target, true, { fromUserGesture: true });
     },
     [loadAndPlayTrack],
   );
@@ -922,7 +1018,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [playQueueAt]);
 
   const recoverCurrentTrack = useCallback(
-    async (options: { replaceElement?: boolean; silentAutoplayFail?: boolean } = {}) => {
+    async (
+      options: {
+        replaceElement?: boolean;
+        silentAutoplayFail?: boolean;
+        fromUserGesture?: boolean;
+        skipCache?: boolean;
+      } = {},
+    ) => {
       const track = currentTrackRef.current;
       if (!track) return;
       const audio = audioRef.current;
@@ -936,8 +1039,11 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       await loadAndPlayTrack(track, true, {
         startTime: resumeAt,
         hardReset: true,
+        resetAudioSession: true,
         replaceElement: options.replaceElement,
         silentAutoplayFail: options.silentAutoplayFail,
+        fromUserGesture: options.fromUserGesture,
+        skipCache: options.skipCache,
       });
     },
     [loadAndPlayTrack],
@@ -959,42 +1065,50 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setIsLoadingAudio(false);
   }, []);
 
-  const resumePlayback = useCallback(async () => {
-    const track = currentTrackRef.current;
-    const audio = audioRef.current;
-    if (!track || !audio) return;
+  const resumePlayback = useCallback(
+    async (fromUserGesture = true) => {
+      const track = currentTrackRef.current;
+      const audio = audioRef.current;
+      if (!track || !audio) return;
 
-    ensurePlaybackAudioSession(false);
+      ensurePlaybackAudioSession(false);
 
-    const needsReload = shouldHardReloadOnResume({
-      hasSrc: Boolean(audio.src),
-      hasError: Boolean(audio.error),
-      readyState: audio.readyState,
-      needsHardReload: needsHardReloadRef.current,
-      wasBackgroundedMs: lastBackgroundDurationRef.current,
-      isFromCache: isPlayingFromCacheRef.current,
-    });
-
-    if (needsReload) {
-      recoveryAttemptsRef.current = 0;
-      await recoverCurrentTrack({ replaceElement: false, silentAutoplayFail: false });
-      return;
-    }
-
-    lastObservedTimeRef.current = audio.currentTime || 0;
-    lastProgressAtRef.current = Date.now();
-    try {
-      const timeoutMs = isPlayingFromCacheRef.current ? 3000 : 6000;
-      await playAudioWithTimeout(audio, timeoutMs);
-      lastBackgroundDurationRef.current = 0;
-    } catch (err) {
-      const timedOut = (err as Error)?.name === 'PlayTimeoutError';
-      await recoverCurrentTrack({
-        replaceElement: timedOut,
-        silentAutoplayFail: false,
+      const needsReload = shouldHardReloadOnResume({
+        hasSrc: Boolean(audio.src),
+        hasError: Boolean(audio.error),
+        readyState: audio.readyState,
+        needsHardReload: needsHardReloadRef.current,
+        wasBackgroundedMs: lastBackgroundDurationRef.current,
+        isFromCache: isPlayingFromCacheRef.current,
       });
-    }
-  }, [recoverCurrentTrack]);
+
+      if (needsReload) {
+        recoveryAttemptsRef.current = 0;
+        await recoverCurrentTrack({
+          replaceElement: false,
+          silentAutoplayFail: false,
+          fromUserGesture,
+        });
+        return;
+      }
+
+      lastObservedTimeRef.current = audio.currentTime || 0;
+      lastProgressAtRef.current = Date.now();
+      try {
+        const timeoutMs = isPlayingFromCacheRef.current ? 3000 : 6000;
+        await playAudioWithTimeout(audio, timeoutMs);
+        lastBackgroundDurationRef.current = 0;
+      } catch (err) {
+        const timedOut = (err as Error)?.name === 'PlayTimeoutError';
+        await recoverCurrentTrack({
+          replaceElement: timedOut,
+          silentAutoplayFail: false,
+          fromUserGesture,
+        });
+      }
+    },
+    [recoverCurrentTrack],
+  );
 
   // Create initial HTMLAudioElement + configure iOS AudioSession
   useEffect(() => {
@@ -1047,6 +1161,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       hiddenAtRef.current = null;
       if (hiddenMs > 0) {
         lastBackgroundDurationRef.current = Math.max(lastBackgroundDurationRef.current, hiddenMs);
+      }
+
+      // After prolonged background sleep (e.g. overnight on iOS PWA), proactively reset
+      // the cached IndexedDB connection so next read never hits a dead daemon handle.
+      if (hiddenMs >= 60_000) {
+        resetDBConnection();
       }
 
       if (audio.paused || audio.ended) {
@@ -1108,6 +1228,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        resetDBConnection();
         needsHardReloadRef.current = true;
         verifyAfterReturningToForeground();
       }
@@ -1157,9 +1278,17 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         needsHardReloadRef.current = false;
       } else if (decision === 'recover-reset' || decision === 'recover-recreate') {
         recoveryAttemptsRef.current += 1;
+        // On attempt 2 (recreate) for a cached blob that stays dead while online,
+        // fall back directly to streaming track.streamUrl so playback never stays stuck.
+        const fallbackToStream =
+          decision === 'recover-recreate' &&
+          isPlayingFromCacheRef.current &&
+          Boolean(track.streamUrl) &&
+          navigator.onLine;
         void recoverCurrentTrack({
           replaceElement: decision === 'recover-recreate',
           silentAutoplayFail: true,
+          skipCache: fallbackToStream,
         });
       } else if (decision === 'give-up') {
         recoveryAttemptsRef.current = 0;
@@ -1167,14 +1296,16 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         audio.pause();
         setIsPlaying(false);
         setIsLoadingAudio(false);
-        setPlaybackError('音频被系统中断，请点击播放重新连接');
+        const msg = '音频通道被系统中断，请再点一次播放重新连接';
+        setPlaybackError(msg);
+        pushToast(msg, 'info');
       }
     }, 750);
 
     return () => {
       window.clearInterval(timer);
     };
-  }, [isPlaying, recoverCurrentTrack]);
+  }, [isPlaying, pushToast, recoverCurrentTrack]);
 
   // Wire Media Session action handlers (Lock Screen / Dynamic Island / AirPods)
   useEffect(() => {
@@ -1212,13 +1343,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!audio.src) {
       await loadAndPlayTrack(currentTrack, true, {
         startTime: lastKnownTimeRef.current,
-        hardReset: true,
+        fromUserGesture: true,
       });
       return;
     }
 
     if (audio.paused) {
-      await resumePlayback();
+      await resumePlayback(true);
     } else {
       pausePlayback();
     }
@@ -1241,7 +1372,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         queueRef.current = syncedList;
         setCurrentIndex(idx);
         currentIndexRef.current = idx;
-        await loadAndPlayTrack(syncedList[idx], true);
+        await loadAndPlayTrack(syncedList[idx], true, { fromUserGesture: true });
         return;
       }
 
@@ -1257,7 +1388,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         lastKnownTimeRef.current = 0;
         setCurrentIndex(existingIdx);
         currentIndexRef.current = existingIdx;
-        await loadAndPlayTrack(queueRef.current[existingIdx], true);
+        await loadAndPlayTrack(queueRef.current[existingIdx], true, { fromUserGesture: true });
       } else {
         recoveryAttemptsRef.current = 0;
         needsHardReloadRef.current = false;
@@ -1267,7 +1398,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         queueRef.current = nextQueue;
         setCurrentIndex(0);
         currentIndexRef.current = 0;
-        await loadAndPlayTrack(syncedTrack, true);
+        await loadAndPlayTrack(syncedTrack, true, { fromUserGesture: true });
       }
     },
     [libraryMap, loadAndPlayTrack, togglePlayPause],

@@ -285,9 +285,54 @@ export function repairFragmentedMp4HeaderBytes(
 }
 
 /**
- * Inspects a Blob (reading only its small MP4 header) and returns a repaired
- * Blob if it is a fragmented MP4 with the iOS 2x-duration bug, or `null` if
- * already healthy / not an fMP4.
+ * Ensures a valid audio MIME type so iOS Safari's HTMLAudioElement never
+ * rejects a `blob:` URL due to empty or `application/octet-stream` type.
+ */
+export function normalizeAudioMimeType(
+  mimeType?: string,
+  hint?: string,
+): string {
+  const cleaned = (mimeType || '').split(';')[0].trim().toLowerCase();
+  if (cleaned.startsWith('audio/') && cleaned !== 'audio/octet-stream') {
+    return cleaned === 'audio/x-m4a' || cleaned === 'audio/m4a' ? 'audio/mp4' : cleaned;
+  }
+
+  const lowerHint = (hint || '').toLowerCase();
+  if (/\.m4a(\?|$)|\.mp4(\?|$)/.test(lowerHint)) return 'audio/mp4';
+  if (/\.mp3(\?|$)/.test(lowerHint)) return 'audio/mpeg';
+  if (/\.aac(\?|$)/.test(lowerHint)) return 'audio/aac';
+  if (/\.wav(\?|$)/.test(lowerHint)) return 'audio/wav';
+  if (/\.flac(\?|$)/.test(lowerHint)) return 'audio/flac';
+  if (/\.ogg(\?|$)/.test(lowerHint)) return 'audio/ogg';
+  if (/\.webm(\?|$)/.test(lowerHint)) return 'audio/webm';
+  return 'audio/mp4';
+}
+
+/**
+ * Quick integrity check on cached audio bytes to detect truncated or
+ * corrupted IndexedDB blobs (or accidentally cached HTML/JSON error pages).
+ */
+export function isLikelyValidAudioBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 512) return false;
+  // Reject HTML / JSON responses accidentally saved as audio
+  let i = 0;
+  while (i < Math.min(bytes.byteLength, 32) && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) {
+    i += 1;
+  }
+  if (i < bytes.byteLength && (bytes[i] === 0x3c /* '<' */ || bytes[i] === 0x7b /* '{' */)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Inspects a Blob and returns a fully materialized, contiguous repaired Blob
+ * if it is a fragmented MP4 with the iOS 2x-duration bug, or `null` if already
+ * healthy / not an fMP4.
+ *
+ * NOTE: We intentionally materialize the full contiguous Uint8Array rather than
+ * passing `blob.slice(...)` into `new Blob(...)`, because iOS Safari/WebKit can
+ * corrupt sliced IndexedDB-backed Blobs when stored back into IndexedDB.
  */
 export async function repairFragmentedMp4Blob(blob: Blob): Promise<Blob | null> {
   if (blob.size < 64) return null;
@@ -296,7 +341,7 @@ export async function repairFragmentedMp4Blob(blob: Blob): Promise<Blob | null> 
   const probeBuf = await blob.slice(0, probeLen).arrayBuffer();
   const probeBytes = new Uint8Array(probeBuf);
 
-  // Fast reject non-MP4 (e.g. MP3/FLAC/OGG/WAV) before allocating anything
+  // Fast reject non-MP4 (e.g. MP3/FLAC/OGG/WAV) before reading full payload
   if (
     probeBytes.byteLength < 16 ||
     probeBytes[4] !== 0x66 || // f
@@ -310,9 +355,20 @@ export async function repairFragmentedMp4Blob(blob: Blob): Promise<Blob | null> 
   const repaired = repairFragmentedMp4HeaderBytes(probeBytes);
   if (!repaired) return null;
 
-  const prefix = probeBytes.slice(0, repaired.moovStart);
-  const tail = blob.slice(repaired.moovEnd);
-  return new Blob([prefix, new Uint8Array(repaired.repairedMoov), tail], {
-    type: blob.type || 'audio/mp4',
+  // Materialize full contiguous bytes to avoid WebKit sliced-IDB-Blob bugs
+  const fullBuf = await blob.arrayBuffer();
+  const fullBytes = new Uint8Array(fullBuf);
+  if (fullBytes.byteLength < repaired.moovEnd) {
+    return null;
+  }
+
+  const tailLen = fullBytes.byteLength - repaired.moovEnd;
+  const out = new Uint8Array(repaired.moovStart + repaired.repairedMoov.byteLength + tailLen);
+  out.set(fullBytes.subarray(0, repaired.moovStart), 0);
+  out.set(repaired.repairedMoov, repaired.moovStart);
+  out.set(fullBytes.subarray(repaired.moovEnd), repaired.moovStart + repaired.repairedMoov.byteLength);
+
+  return new Blob([out], {
+    type: normalizeAudioMimeType(blob.type, '.m4a'),
   });
 }
